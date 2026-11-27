@@ -6,13 +6,16 @@ import {
   generatePromptId,
   sortPromptsByName,
   computeDirtyPrompts,
-  findPromptUsage
+  findPromptUsage,
+  unlinkPrompt
 } from './prompt-library.js';
 
 /**
  * @param {object} ctx
  * @param {() => object} ctx.getConfig       current in-memory config
- * @param {() => void} ctx.onChange          called after any prompt edit
+ * @param {() => void} ctx.onChange          called after any prompt edit or selection
+ * @param {(refs: object[]) => void} ctx.onPromptRemoved  called after a prompt is removed;
+ *        refs are the actions that were converted to manual prompts
  * @param {(menuId: string, actionId: string) => void} ctx.openAction
  * @param {Function} ctx.confirm             showConfirmModal
  * @param {(message: string) => void} ctx.showError
@@ -121,6 +124,30 @@ export function initPromptsTab(ctx) {
     syncFormToConfig();
     selectedId = id;
     render();
+    ctx.onChange();
+  }
+
+  // Removes a prompt after confirmation. Actions linked to it become manual
+  // prompts that keep its text. Resolves to true if the prompt was removed.
+  async function confirmRemovePrompt(promptId, title = 'Delete Prompt') {
+    syncFormToConfig();
+    const prompt = prompts().find(p => p.id === promptId);
+    if (!prompt) return false;
+
+    const refs = findPromptUsage(ctx.getConfig(), promptId);
+    const message = refs.length === 0
+      ? `Delete "${prompt.name}"?`
+      : `"${prompt.name}" is used by:\n${refs.map(r => `${r.menuName} > ${r.actionTitle}`).join('\n')}\nThose actions will keep the text as a manual prompt.`;
+    if (!(await ctx.confirm(title, message, 'warning'))) return false;
+
+    unlinkPrompt(ctx.getConfig(), promptId, prompt.text);
+    const config = ctx.getConfig();
+    config.prompts = config.prompts.filter(p => p.id !== promptId);
+    if (selectedId === promptId) selectedId = null;
+    render();
+    ctx.onPromptRemoved(refs);
+    ctx.onChange();
+    return true;
   }
 
   function uniqueNewName() {
@@ -150,11 +177,15 @@ export function initPromptsTab(ctx) {
   nameInput.addEventListener('input', handleInput);
   textInput.addEventListener('input', handleInput);
   document.getElementById('add-prompt').addEventListener('click', addPrompt);
+  document.getElementById('delete-prompt').addEventListener('click', () => {
+    if (selectedId) confirmRemovePrompt(selectedId);
+  });
 
   return {
     render,
     selectPrompt,
     syncFormToConfig,
+    confirmRemovePrompt,
     selectedPromptId: () => selectedId,
     setSavedPrompts(list) {
       savedPrompts = structuredClone(list ?? []);

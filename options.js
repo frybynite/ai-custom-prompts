@@ -1,6 +1,6 @@
 import { getConfig, saveConfig, validateConfig } from './config.js';
 import { isDebugEnabled, setDebugEnabled, debugLogSync as debugLog } from './debug.js';
-import { validatePromptName, findPrompt, generatePromptId, sortPromptsByName } from './prompt-library.js';
+import { validatePromptName, findPrompt, generatePromptId, sortPromptsByName, detachMissingPromptRefs } from './prompt-library.js';
 import { initPromptsTab } from './options-prompts.js';
 
 // ====== DOM ELEMENTS ======
@@ -221,7 +221,8 @@ let promptsTab = null;            // Prompts tab controller (options-prompts.js)
 document.addEventListener('DOMContentLoaded', async () => {
   promptsTab = initPromptsTab({
     getConfig: () => currentConfig,
-    onChange: () => { updateTabIndicators(); updateRevertButtons(); },
+    onChange: () => { updateTabIndicators(); updateRevertButtons(); updateDeleteButtons(); },
+    onPromptRemoved: handlePromptRemoved,
     openAction,
     confirm: showConfirmModal,
     showError
@@ -598,16 +599,19 @@ function updateRevertButtons() {
 
   if (!revertBtn || !revertAllBtn) return;
 
-  // Update "Revert Changes" button - visible only if current menu is dirty
-  const currentMenuDirty = selectedMenuId && dirtyMenus.has(selectedMenuId);
-  if (currentMenuDirty) {
+  // Update "Revert Changes" button - visible only if the current menu or prompt is dirty
+  const dirtyPrompts = promptsTab ? promptsTab.dirtyIds() : new Set();
+  const currentDirty = activeTab === 'prompts'
+    ? dirtyPrompts.has(promptsTab.selectedPromptId())
+    : selectedMenuId && dirtyMenus.has(selectedMenuId);
+  if (currentDirty) {
     revertBtn.classList.remove('hidden');
   } else {
     revertBtn.classList.add('hidden');
   }
 
-  // Update "Revert All Changes" button - visible only if 2+ menus are dirty
-  const dirtyCount = dirtyMenus.size;
+  // Update "Revert All Changes" button - visible only if 2+ menus or prompts are dirty
+  const dirtyCount = dirtyMenus.size + dirtyPrompts.size;
   if (dirtyCount > 1) {
     revertAllBtn.classList.remove('hidden');
   } else {
@@ -701,7 +705,54 @@ async function handleDeleteMenu() {
   }
 }
 
+// Re-renders the visible menu after a prompt removal unlinked its actions,
+// so a later form sync can't write the stale library selection back.
+function handlePromptRemoved(refs) {
+  refs.forEach(ref => {
+    if (ref.menuId !== selectedMenuId) dirtyMenus.add(ref.menuId);
+  });
+  if (selectedMenuId && currentConfig.menus.some(m => m.id === selectedMenuId)) {
+    loadMenuDetails(selectedMenuId);
+    checkForChanges();
+  }
+  renderMenuList();
+}
+
+async function handleRevertPrompt() {
+  const promptId = promptsTab.selectedPromptId();
+  if (!promptId || !promptsTab.dirtyIds().has(promptId)) return;
+
+  try {
+    const savedConfig = await getConfig();
+    const savedPrompt = (savedConfig.prompts ?? []).find(p => p.id === promptId);
+
+    // A prompt that was never saved is removed, unlinking any actions that use it
+    if (!savedPrompt) {
+      if (await promptsTab.confirmRemovePrompt(promptId, 'Revert Changes')) {
+        showSuccess('Changes reverted successfully');
+      }
+      return;
+    }
+
+    const current = currentConfig.prompts.find(p => p.id === promptId);
+    const confirmed = await showConfirmModal('Revert Changes', `Discard unsaved changes to "${current?.name || savedPrompt.name}"?`, 'warning');
+    if (!confirmed) return;
+
+    Object.assign(current, structuredClone(savedPrompt));
+    promptsTab.render();
+    updateTabIndicators();
+    updateRevertButtons();
+    showSuccess('Changes reverted successfully');
+  } catch (e) {
+    showError('Failed to revert changes: ' + e.message);
+  }
+}
+
 async function handleRevertCurrent() {
+  if (activeTab === 'prompts') {
+    await handleRevertPrompt();
+    return;
+  }
   if (!selectedMenuId) return;
   if (!dirtyMenus.has(selectedMenuId)) return;
 
@@ -733,6 +784,9 @@ async function handleRevertCurrent() {
 
     currentConfig.menus[menuIndex] = { ...savedMenu };
 
+    // The saved menu may link to a prompt deleted since; keep its cached text instead
+    detachMissingPromptRefs(currentConfig);
+
     // Remove from dirty menus
     dirtyMenus.delete(selectedMenuId);
 
@@ -753,12 +807,18 @@ async function handleRevertCurrent() {
 }
 
 async function handleRevertAll() {
-  if (dirtyMenus.size === 0) return;
+  promptsTab.syncFormToConfig();
+  const promptCount = promptsTab.dirtyIds().size;
+  if (dirtyMenus.size === 0 && promptCount === 0) return;
 
-  const dirtyCount = dirtyMenus.size;
+  const menuCount = dirtyMenus.size;
+  const parts = [];
+  if (menuCount > 0) parts.push(`${menuCount} menu${menuCount > 1 ? 's' : ''}`);
+  if (promptCount > 0) parts.push(`${promptCount} prompt${promptCount > 1 ? 's' : ''}`);
+  const dirtyLabel = parts.join(' and ');
   const confirmed = await showConfirmModal(
     'Revert All Changes',
-    `Discard unsaved changes to ${dirtyCount} menu${dirtyCount > 1 ? 's' : ''}?`,
+    `Discard unsaved changes to ${dirtyLabel}?`,
     'warning'
   );
   if (!confirmed) return;
@@ -778,39 +838,31 @@ async function handleRevertAll() {
       currentConfig.menus[menuIndex] = { ...savedMenu };
     }
 
+    // Restore the saved library, then unlink anything that pointed at an unsaved prompt
+    currentConfig.prompts = structuredClone(savedConfig.prompts ?? []);
+    detachMissingPromptRefs(currentConfig);
+    promptsTab.setSavedPrompts(currentConfig.prompts);
+
     // Clear all dirty menus
     dirtyMenus.clear();
 
     // Reload current menu details if there's a selected menu
-    if (selectedMenuId) {
+    if (selectedMenuId && currentConfig.menus.some(m => m.id === selectedMenuId)) {
       loadMenuDetails(selectedMenuId);
       // Recapture the form state after loading reverted values
       savedFormStates.set(selectedMenuId, captureFormState());
     }
 
-    // Recapture saved states for all menus from the reloaded config
+    // Other menus recapture their saved state from the reverted config when next opened
     for (const menuId of Array.from(savedFormStates.keys())) {
-      if (menuId !== selectedMenuId) {
-        // For non-selected menus, update savedFormStates from currentConfig
-        const menu = currentConfig.menus.find(m => m.id === menuId);
-        if (menu) {
-          savedFormStates.set(menuId, {
-            name: menu.name,
-            customGptUrl: menu.customGptUrl,
-            autoSubmit: menu.autoSubmit,
-            runAllEnabled: menu.runAllEnabled,
-            runAllShortcut: menu.runAllShortcut,
-            actions: menu.actions.map(a => ({ ...a }))
-          });
-        }
-      }
+      if (menuId !== selectedMenuId) savedFormStates.delete(menuId);
     }
 
     // Update UI
     renderMenuList();
     updateRevertButtons();
 
-    showSuccess(`All changes reverted successfully (${dirtyCount} menu${dirtyCount > 1 ? 's' : ''})`);
+    showSuccess(`All changes reverted successfully (${dirtyLabel})`);
   } catch (e) {
     showError('Failed to revert changes: ' + e.message);
   }
