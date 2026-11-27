@@ -1,5 +1,7 @@
 import { getConfig, saveConfig, validateConfig } from './config.js';
 import { isDebugEnabled, setDebugEnabled, debugLogSync as debugLog } from './debug.js';
+import { validatePromptName } from './prompt-library.js';
+import { initPromptsTab } from './options-prompts.js';
 
 // ====== DOM ELEMENTS ======
 // Menu management
@@ -9,6 +11,14 @@ const menuCountDisplay = document.getElementById('menu-count');
 const noMenuSelected = document.getElementById('no-menu-selected');
 const menuDetailContent = document.getElementById('menu-detail-content');
 const deleteMenuButton = document.getElementById('delete-menu');
+const tabMenusButton = document.getElementById('tab-menus');
+const tabPromptsButton = document.getElementById('tab-prompts');
+const addPromptButton = document.getElementById('add-prompt');
+const promptListContainer = document.getElementById('prompt-list');
+const menuSidebarFooter = document.getElementById('menu-sidebar-footer');
+const noPromptSelected = document.getElementById('no-prompt-selected');
+const promptDetailContent = document.getElementById('prompt-detail-content');
+const deletePromptButton = document.getElementById('delete-prompt');
 const menuTemplate = document.getElementById('menu-template');
 
 // Menu configuration
@@ -202,9 +212,18 @@ let draggedElement = null;
 let draggedMenuElement = null;
 let savedFormStates = new Map();  // Map of menuId -> saved form state for each menu
 let dirtyMenus = new Set();       // Set of menuIds with unsaved changes
+let activeTab = 'menus';          // 'menus' or 'prompts'
+let promptsTab = null;            // Prompts tab controller (options-prompts.js)
 
 // ====== INITIALIZATION ======
 document.addEventListener('DOMContentLoaded', async () => {
+  promptsTab = initPromptsTab({
+    getConfig: () => currentConfig,
+    onChange: () => { updateTabIndicators(); updateRevertButtons(); },
+    openAction,
+    confirm: showConfirmModal,
+    showError
+  });
   await loadAndRender();
   attachEventListeners();
 
@@ -217,6 +236,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 async function loadAndRender() {
   try {
     currentConfig = await getConfig();
+    if (!Array.isArray(currentConfig.prompts)) currentConfig.prompts = [];
+    promptsTab.setSavedPrompts(currentConfig.prompts);
 
     // Render menu list
     renderMenuList();
@@ -256,6 +277,76 @@ function renderMenuList() {
   });
 
   updateMenuCount();
+  updateTabIndicators();
+}
+
+// ====== SIDEBAR TABS ======
+function setTabIndicator(tabButton, dirty) {
+  const existing = tabButton.querySelector('.menu-unsaved-indicator');
+  if (dirty && !existing) {
+    const indicator = document.createElement('span');
+    indicator.className = 'menu-unsaved-indicator';
+    tabButton.appendChild(indicator);
+  } else if (!dirty && existing) {
+    existing.remove();
+  }
+}
+
+function updateTabIndicators() {
+  setTabIndicator(tabMenusButton, dirtyMenus.size > 0);
+  setTabIndicator(tabPromptsButton, !!promptsTab && promptsTab.dirtyIds().size > 0);
+}
+
+function switchTab(name) {
+  // Keep unsaved edits in memory before re-rendering either tab
+  syncFormToConfig();
+  promptsTab.syncFormToConfig();
+  activeTab = name;
+
+  const onMenus = name === 'menus';
+  tabMenusButton.classList.toggle('active', onMenus);
+  tabPromptsButton.classList.toggle('active', !onMenus);
+  tabMenusButton.setAttribute('aria-selected', String(onMenus));
+  tabPromptsButton.setAttribute('aria-selected', String(!onMenus));
+
+  menuListContainer.classList.toggle('hidden', !onMenus);
+  addMenuButton.classList.toggle('hidden', !onMenus);
+  menuSidebarFooter.classList.toggle('hidden', !onMenus);
+  promptListContainer.classList.toggle('hidden', onMenus);
+  addPromptButton.classList.toggle('hidden', onMenus);
+
+  if (onMenus) {
+    noPromptSelected.classList.add('hidden');
+    promptDetailContent.classList.add('hidden');
+    if (selectedMenuId && currentConfig.menus.some(m => m.id === selectedMenuId)) {
+      noMenuSelected.classList.add('hidden');
+      menuDetailContent.classList.remove('hidden');
+      loadMenuDetails(selectedMenuId);
+    } else {
+      showNoMenuSelected();
+    }
+  } else {
+    noMenuSelected.classList.add('hidden');
+    menuDetailContent.classList.add('hidden');
+    promptsTab.render();
+  }
+
+  updateDeleteButtons();
+  updateTabIndicators();
+  updateRevertButtons();
+}
+
+function updateDeleteButtons() {
+  deleteMenuButton.classList.toggle('hidden', activeTab !== 'menus' || !selectedMenuId);
+  deletePromptButton.classList.toggle('hidden', activeTab !== 'prompts' || !promptsTab.selectedPromptId());
+}
+
+// Shows a menu's action in the Menus tab, e.g. from a "Used by" link.
+function openAction(menuId, actionId) {
+  if (activeTab !== 'menus') switchTab('menus');
+  if (selectedMenuId !== menuId) selectMenu(menuId);
+  const actionItem = actionsListContainer.querySelector(`.action-item[data-action-id="${CSS.escape(actionId)}"]`);
+  actionItem?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function createMenuElement(menu) {
@@ -338,12 +429,14 @@ function selectMenu(menuId) {
 
   // Update revert button states
   updateRevertButtons();
+  updateDeleteButtons();
 }
 
 function showNoMenuSelected() {
   selectedMenuId = null;
   noMenuSelected.classList.remove('hidden');
   menuDetailContent.classList.add('hidden');
+  updateDeleteButtons();
 }
 
 function loadMenuDetails(menuId) {
@@ -390,7 +483,7 @@ function syncFormToConfig() {
   menu.actions = [];
   const actionItems = actionsListContainer.querySelectorAll('.action-item');
   actionItems.forEach((item, index) => {
-    menu.actions.push({
+    const action = {
       id: item.dataset.actionId,
       title: item.querySelector('.action-title').value.trim(),
       prompt: item.querySelector('.action-prompt').value.trim(),
@@ -400,7 +493,9 @@ function syncFormToConfig() {
       customGptUrl: item.querySelector('.action-custom-url-enabled').checked
         ? (item.querySelector('.action-custom-url')?.value || '').trim()
         : ''
-    });
+    };
+    if (item.dataset.promptId) action.promptId = item.dataset.promptId;
+    menu.actions.push(action);
   });
 }
 
@@ -788,6 +883,7 @@ function createActionElement(action, index) {
 
   actionItem.dataset.actionId = action.id;
   actionItem.dataset.order = action.order;
+  if (action.promptId) actionItem.dataset.promptId = action.promptId;
 
   const titleInput = actionItem.querySelector('.action-title');
   const promptInput = actionItem.querySelector('.action-prompt');
@@ -1208,155 +1304,187 @@ function checkAllShortcutConflicts(config) {
 }
 
 // ====== SAVE MENU ======
-async function handleSave() {
-  if (!selectedMenuId) {
-    showError('No menu selected');
-    return;
+// Checks every library prompt; selects and reports the first invalid one.
+function checkPromptsBeforeSave() {
+  promptsTab.syncFormToConfig();
+  const prompts = currentConfig.prompts ?? [];
+  for (const prompt of prompts) {
+    const error = validatePromptName(prompt.name, prompts, prompt.id)
+      ?? (prompt.text?.trim() ? null : 'Prompt text is required');
+    if (error) {
+      if (activeTab !== 'prompts') switchTab('prompts');
+      promptsTab.selectPrompt(prompt.id);
+      showError(error);
+      return false;
+    }
   }
+  return true;
+}
 
+async function handleSave() {
   try {
     hideAllBanners();
+
+    if (!checkPromptsBeforeSave()) return;
+
+    // Keep in-memory edits of the selected menu when saving from the Prompts tab
+    if (activeTab === 'prompts') syncFormToConfig();
 
     document.querySelectorAll('.action-title, .action-prompt').forEach(input => {
       input.classList.remove('error');
     });
 
-    const menu = currentConfig.menus.find(m => m.id === selectedMenuId);
-    if (!menu) {
-      showError('Menu not found');
-      return;
-    }
+    const menu = selectedMenuId ? currentConfig.menus.find(m => m.id === selectedMenuId) : null;
+    if (menu && activeTab === 'menus' && !(await collectMenuFormForSave(menu))) return;
 
-    // Update menu configuration from form
-    const menuName = menuNameInput.value.trim();
-    if (!menuName) {
-      menuNameInput.classList.add('error');
-      showError('Menu name is required');
-      return;
-    }
-
-    if (menuName.length > 50) {
-      menuNameInput.classList.add('error');
-      showError('Menu name must be 50 characters or less');
-      return;
-    }
-
-    menu.name = menuName;
-    menu.customGptUrl = customGptUrlInput.value.trim();
-    menu.autoSubmit = autoSubmitCheckbox.checked;
-    menu.runAllEnabled = runAllEnabledCheckbox.checked;
-    menu.runAllShortcut = extractRawShortcut(runAllShortcutInput.value);
-
-    // Collect actions from DOM
-    menu.actions = [];
-    let hasEmptyRequiredFields = false;
-
-    const actionItems = actionsListContainer.querySelectorAll('.action-item');
-    actionItems.forEach((item, index) => {
-      const id = item.dataset.actionId;
-      const titleInput = item.querySelector('.action-title');
-      const promptInput = item.querySelector('.action-prompt');
-      const shortcut = extractRawShortcut(item.querySelector('.action-shortcut').value);
-      const enabled = item.querySelector('.action-enabled').checked;
-
-      const title = titleInput.value.trim();
-      const prompt = promptInput.value.trim();
-
-      if (!title) {
-        titleInput.classList.add('error');
-        hasEmptyRequiredFields = true;
-      }
-
-      if (!prompt) {
-        promptInput.classList.add('error');
-        hasEmptyRequiredFields = true;
-      }
-
-      menu.actions.push({
-        id: id,
-        title: title,
-        prompt: prompt,
-        shortcut: shortcut,
-        enabled: enabled,
-        order: index + 1,
-        customGptUrl: item.querySelector('.action-custom-url-enabled').checked
-          ? (item.querySelector('.action-custom-url')?.value || '').trim()
-          : ''
-      });
-    });
-
-    if (hasEmptyRequiredFields) {
-      showError('Please fill in all required fields (Action Title and Prompt)');
-      return;
-    }
-
-    // Check for placeholder URL
-    if (menu.customGptUrl.includes('<<YOUR CUSTOM GPT URL>>')) {
-      showError('Please replace "<<YOUR CUSTOM GPT URL>>" with your actual Custom GPT URL');
-      return;
-    }
-
-    // Check for shortcut conflicts BEFORE saving
-    const conflicts = checkAllShortcutConflicts(currentConfig);
-    if (conflicts.length > 0) {
-      const errorMessages = conflicts.map(conflict => {
-        const locationDescriptions = conflict.locations.map(loc =>
-          `"${loc.menuName}" - ${loc.actionTitle}`
-        );
-        return `Shortcut "${conflict.shortcut}" is used by: ${locationDescriptions.join(' and ')}`;
-      });
-      showError('Shortcut conflicts detected:\n' + errorMessages.join('\n'));
-      return;
-    }
-
-    // Add version if missing
-    if (!currentConfig.version) {
-      currentConfig.version = 3;
-    }
-
-    // Validate entire config
-    const errors = validateConfig(currentConfig);
-    if (errors.length > 0) {
-      showError('Validation failed: ' + errors.join('; '));
-      return;
-    }
-
-    // Save
-    await saveConfig(currentConfig);
-
-    // Reset dirty state after successful save - clear all dirty menus
-    savedFormStates.clear();
-    dirtyMenus.clear();
-
-    // Recapture current menu state
-    savedFormStates.set(selectedMenuId, captureFormState());
-
-    // Update menu list (name might have changed)
-    renderMenuList();
-
-    // Update revert button states
-    updateRevertButtons();
-
-    // Check if there are no actions
-    if (menu.actions.length === 0) {
-      showWarning(`Menu "${menu.name}" saved successfully! However, you have no actions configured. Add at least one action to use this menu.`);
-    } else {
-      showSuccess(`Menu "${menu.name}" saved successfully!`);
-    }
-
-    // Fade out reload reminder if visible
-    if (!reloadReminder.classList.contains('hidden')) {
-      setTimeout(() => {
-        reloadReminder.classList.add('fading-out');
-        setTimeout(() => {
-          reloadReminder.classList.add('hidden');
-          reloadReminder.classList.remove('fading-out');
-        }, 500);
-      }, 3000);
-    }
+    await persistConfig(menu);
   } catch (e) {
     showError('Failed to save: ' + e.message);
   }
+}
+
+// Copies and checks the visible menu form. Returns false and shows an error if invalid.
+async function collectMenuFormForSave(menu) {
+  // Update menu configuration from form
+  const menuName = menuNameInput.value.trim();
+  if (!menuName) {
+    menuNameInput.classList.add('error');
+    showError('Menu name is required');
+    return false;
+  }
+
+  if (menuName.length > 50) {
+    menuNameInput.classList.add('error');
+    showError('Menu name must be 50 characters or less');
+    return false;
+  }
+
+  menu.name = menuName;
+  menu.customGptUrl = customGptUrlInput.value.trim();
+  menu.autoSubmit = autoSubmitCheckbox.checked;
+  menu.runAllEnabled = runAllEnabledCheckbox.checked;
+  menu.runAllShortcut = extractRawShortcut(runAllShortcutInput.value);
+
+  // Collect actions from DOM
+  menu.actions = [];
+  let hasEmptyRequiredFields = false;
+
+  const actionItems = actionsListContainer.querySelectorAll('.action-item');
+  actionItems.forEach((item, index) => {
+    const id = item.dataset.actionId;
+    const titleInput = item.querySelector('.action-title');
+    const promptInput = item.querySelector('.action-prompt');
+    const shortcut = extractRawShortcut(item.querySelector('.action-shortcut').value);
+    const enabled = item.querySelector('.action-enabled').checked;
+
+    const title = titleInput.value.trim();
+    const prompt = promptInput.value.trim();
+
+    if (!title) {
+      titleInput.classList.add('error');
+      hasEmptyRequiredFields = true;
+    }
+
+    if (!prompt) {
+      promptInput.classList.add('error');
+      hasEmptyRequiredFields = true;
+    }
+
+    const savedAction = {
+      id: id,
+      title: title,
+      prompt: prompt,
+      shortcut: shortcut,
+      enabled: enabled,
+      order: index + 1,
+      customGptUrl: item.querySelector('.action-custom-url-enabled').checked
+        ? (item.querySelector('.action-custom-url')?.value || '').trim()
+        : ''
+    };
+    if (item.dataset.promptId) savedAction.promptId = item.dataset.promptId;
+    menu.actions.push(savedAction);
+  });
+
+  if (hasEmptyRequiredFields) {
+    showError('Please fill in all required fields (Action Title and Prompt)');
+    return false;
+  }
+
+  // Check for placeholder URL
+  if (menu.customGptUrl.includes('<<YOUR CUSTOM GPT URL>>')) {
+    showError('Please replace "<<YOUR CUSTOM GPT URL>>" with your actual Custom GPT URL');
+    return false;
+  }
+
+  return true;
+}
+
+// Validates the whole in-memory config and writes it to storage.
+async function persistConfig(menu) {
+  // Check for shortcut conflicts BEFORE saving
+  const conflicts = checkAllShortcutConflicts(currentConfig);
+  if (conflicts.length > 0) {
+    const errorMessages = conflicts.map(conflict => {
+      const locationDescriptions = conflict.locations.map(loc =>
+        `"${loc.menuName}" - ${loc.actionTitle}`
+      );
+      return `Shortcut "${conflict.shortcut}" is used by: ${locationDescriptions.join(' and ')}`;
+    });
+    showError('Shortcut conflicts detected:\n' + errorMessages.join('\n'));
+    return false;
+  }
+
+  // Add version if missing
+  if (!currentConfig.version) {
+    currentConfig.version = 3;
+  }
+
+  // Validate entire config
+  const errors = validateConfig(currentConfig);
+  if (errors.length > 0) {
+    showError('Validation failed: ' + errors.join('; '));
+    return false;
+  }
+
+  // Save
+  await saveConfig(currentConfig);
+
+  // Reset dirty state after successful save - clear all dirty menus and prompts
+  savedFormStates.clear();
+  dirtyMenus.clear();
+  promptsTab.setSavedPrompts(currentConfig.prompts);
+
+  // Recapture current menu state
+  if (selectedMenuId && activeTab === 'menus') {
+    savedFormStates.set(selectedMenuId, captureFormState());
+  }
+
+  // Update menu list (name might have changed)
+  renderMenuList();
+
+  // Update revert button states
+  updateRevertButtons();
+
+  if (activeTab === 'prompts' || !menu) {
+    showSuccess('Changes saved successfully!');
+  } else if (menu.actions.length === 0) {
+    showWarning(`Menu "${menu.name}" saved successfully! However, you have no actions configured. Add at least one action to use this menu.`);
+  } else {
+    showSuccess(`Menu "${menu.name}" saved successfully!`);
+  }
+
+  // Fade out reload reminder if visible
+  if (!reloadReminder.classList.contains('hidden')) {
+    setTimeout(() => {
+      reloadReminder.classList.add('fading-out');
+      setTimeout(() => {
+        reloadReminder.classList.add('hidden');
+        reloadReminder.classList.remove('fading-out');
+      }, 500);
+    }, 3000);
+  }
+
+  return true;
 }
 
 // ====== EXPORT CONFIGURATION ======
@@ -1641,6 +1769,10 @@ function attachEventListeners() {
   // Menu management
   addMenuButton.addEventListener('click', handleAddMenu);
   deleteMenuButton.addEventListener('click', handleDeleteMenu);
+
+  // Sidebar tabs
+  tabMenusButton.addEventListener('click', () => { if (activeTab !== 'menus') switchTab('menus'); });
+  tabPromptsButton.addEventListener('click', () => { if (activeTab !== 'prompts') switchTab('prompts'); });
 
   // Menu name real-time update
   menuNameInput.addEventListener('input', () => {

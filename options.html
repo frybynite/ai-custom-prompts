@@ -61,15 +61,23 @@
       <!-- Left Sidebar: Menu List -->
       <aside class="menu-sidebar">
         <div class="menu-sidebar-header">
-          <h2>Menus</h2>
+          <div class="sidebar-tabs" role="tablist">
+            <button id="tab-menus" class="sidebar-tab active" role="tab" aria-selected="true"><span class="sidebar-tab-label">Menus</span></button>
+            <button id="tab-prompts" class="sidebar-tab" role="tab" aria-selected="false"><span class="sidebar-tab-label">Prompts</span></button>
+          </div>
           <button id="add-menu" class="btn-add-menu" title="Add Menu">+</button>
+          <button id="add-prompt" class="btn-add-menu btn-add-prompt hidden" title="Add Prompt">+</button>
         </div>
 
         <div id="menu-list" class="menu-list">
           <!-- Menu items will be dynamically inserted here -->
         </div>
 
-        <div class="menu-sidebar-footer">
+        <div id="prompt-list" class="menu-list hidden">
+          <!-- Prompt items will be dynamically inserted here -->
+        </div>
+
+        <div id="menu-sidebar-footer" class="menu-sidebar-footer">
           <div id="menu-count" class="menu-count">0/10 menus</div>
         </div>
       </aside>
@@ -207,16 +215,43 @@
             <strong>NOTE:</strong> You will need to reload any open window/tab for keyboard shortcut changes to take effect
           </div>
 
-          <!-- Save/Delete Buttons -->
-          <footer class="menu-detail-footer">
-            <div class="footer-left-buttons">
-              <button id="save" class="btn-primary">Save Changes</button>
-              <button id="revert-changes" class="btn-secondary hidden">Revert Changes</button>
-              <button id="revert-all-changes" class="btn-secondary hidden">Revert All Changes</button>
-            </div>
-            <button id="delete-menu" class="btn-danger">Delete Menu</button>
-          </footer>
         </div>
+
+        <div id="no-prompt-selected" class="no-menu-selected hidden">
+          <p>Select a prompt from the sidebar or create a new one</p>
+        </div>
+
+        <div id="prompt-detail-content" class="menu-detail-content hidden">
+          <section class="menu-config-section">
+            <h2>Prompt</h2>
+
+            <div class="form-group">
+              <label for="promptName">Prompt Name <span class="required">*</span></label>
+              <input type="text" id="promptName" maxlength="50" />
+            </div>
+
+            <div class="form-group">
+              <label for="promptText">Prompt Text <span class="required">*</span></label>
+              <textarea id="promptText" rows="6" placeholder="Prompt to send to the AI assistant..."></textarea>
+            </div>
+
+            <div class="form-group">
+              <label>Used by</label>
+              <ul id="prompt-used-by" class="prompt-used-by"></ul>
+            </div>
+          </section>
+        </div>
+
+        <!-- Save/Delete Buttons, shared by the Menus and Prompts tabs -->
+        <footer id="shared-footer" class="menu-detail-footer">
+          <div class="footer-left-buttons">
+            <button id="save" class="btn-primary">Save Changes</button>
+            <button id="revert-changes" class="btn-secondary hidden">Revert Changes</button>
+            <button id="revert-all-changes" class="btn-secondary hidden">Revert All Changes</button>
+          </div>
+          <button id="delete-menu" class="btn-danger">Delete Menu</button>
+          <button id="delete-prompt" class="btn-danger hidden">Delete Prompt</button>
+        </footer>
       </main>
     </div>
   </div>
