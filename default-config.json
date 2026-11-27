@@ -1,5 +1,6 @@
 {
-  "version": 3,
+  "version": 4,
+  "prompts": [],
   "menus": [
     {
       "id": "menu_default_001",

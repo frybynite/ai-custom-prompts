@@ -1,7 +1,8 @@
 import { debugLogSync as debugLog } from './debug.js';
+import { findPrompt } from './prompt-library.js';
 
 // ====== CONFIG VERSION ======
-const CURRENT_CONFIG_VERSION = 3;
+const CURRENT_CONFIG_VERSION = 4;
 
 // ====== LOAD DEFAULT CONFIG ======
 let DEFAULT_CONFIG = null;
@@ -18,6 +19,7 @@ async function loadDefaultConfig() {
     // Fallback to hardcoded minimal config (V3 format)
     return {
       version: CURRENT_CONFIG_VERSION,
+      prompts: [],
       menus: [
         {
           id: `menu_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -64,8 +66,13 @@ function migrateConfigVersion(config) {
     migratedConfig = migrateV2toV3(migratedConfig);
   }
 
+  // Migration from v3 to v4: add the prompt library
+  if (configVersion < 4) {
+    migratedConfig = { ...migratedConfig, prompts: migratedConfig.prompts ?? [], version: 4 };
+  }
+
   // Future migrations will go here:
-  // if (configVersion < 4) { ... }
+  // if (configVersion < 5) { ... }
 
   debugLog(`[Config] Migration complete to v${CURRENT_CONFIG_VERSION}`);
   return migratedConfig;
@@ -112,7 +119,7 @@ function migrateV2toV3(v2Config) {
 }
 
 // ====== VALIDATION ======
-function validateConfig(config) {
+function validateConfig(config, opts = {}) {
   const errors = [];
 
   // Validate structure
@@ -126,7 +133,7 @@ function validateConfig(config) {
 
   // V3 validation (multi-menu format)
   if (configVersion >= 3) {
-    return validateV3Config(config);
+    return validateV3Config(config, opts);
   }
 
   // V2 validation (legacy single-menu format)
@@ -203,8 +210,49 @@ function validateConfig(config) {
 }
 
 // ====== V3 VALIDATION ======
-function validateV3Config(config) {
+function validatePrompts(config) {
   const errors = [];
+  if (!Array.isArray(config.prompts)) {
+    errors.push('prompts must be an array');
+    return errors;
+  }
+
+  const ids = new Set();
+  const names = new Set();
+  config.prompts.forEach((prompt, index) => {
+    const label = `Prompt ${index + 1}`;
+    if (!prompt.id || !/^prompt_[a-zA-Z0-9_-]+$/.test(prompt.id)) {
+      errors.push(`${label}: Invalid ID format`);
+    } else if (ids.has(prompt.id)) {
+      errors.push(`Duplicate prompt ID "${prompt.id}"`);
+    } else {
+      ids.add(prompt.id);
+    }
+
+    const name = prompt.name?.trim() ?? '';
+    if (!name) {
+      errors.push(`${label}: Name is required`);
+    } else if (name.length > 50) {
+      errors.push(`${label}: Name must be 50 characters or less`);
+    } else if (names.has(name.toLowerCase())) {
+      errors.push(`Duplicate prompt name "${name}"`);
+    } else {
+      names.add(name.toLowerCase());
+    }
+
+    if (!prompt.text?.trim()) {
+      errors.push(`${label}: Text is required`);
+    }
+  });
+  return errors;
+}
+
+function validateV3Config(config, { allowDanglingPromptRefs = false } = {}) {
+  const errors = [];
+
+  if (config.version >= 4) {
+    errors.push(...validatePrompts(config));
+  }
 
   // Validate menus array
   if (!Array.isArray(config.menus)) {
@@ -308,6 +356,9 @@ function validateV3Config(config) {
         }
         if (!action.prompt?.trim()) {
           errors.push(`${actionLabel}: Prompt is required`);
+        }
+        if (action.promptId && !allowDanglingPromptRefs && !findPrompt(config, action.promptId)) {
+          errors.push(`${actionLabel}: references missing prompt "${action.promptId}"`);
         }
 
         // Shortcut validation
@@ -420,4 +471,4 @@ async function migrateConfig() {
 }
 
 // ====== EXPORTS ======
-export { validateConfig, getConfig, saveConfig, migrateConfig };
+export { validateConfig, getConfig, saveConfig, migrateConfig, migrateConfigVersion, CURRENT_CONFIG_VERSION };

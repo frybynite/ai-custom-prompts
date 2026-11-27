@@ -1,5 +1,6 @@
 // tests/execution/config-validation.spec.js
 import { test, expect } from '../fixtures/extension.js';
+import { v4Config, testAction, FIT_MATCH } from '../fixtures/config-helpers.js';
 
 /**
  * Config Validation Edge Case Tests
@@ -146,6 +147,51 @@ test.describe('Config Validation Edge Cases', () => {
 
     // Page loads cleanly
     await expect(page.locator('#error-banner')).toBeHidden();
+  });
+
+  // ====== Prompt library rules (config v4) ======
+
+  // Base: one valid prompt and one action linked to it.
+  function baseConfig() {
+    return v4Config({ prompts: [{ ...FIT_MATCH }], actions: [testAction({ promptId: FIT_MATCH.id })] });
+  }
+
+  async function validate(page, config, opts) {
+    return page.evaluate(async ({ config, opts }) => {
+      const { validateConfig } = await import('./config.js');
+      return validateConfig(config, opts);
+    }, { config, opts });
+  }
+
+  const cases = [
+    ['VAL-P2', c => { c.prompts[0].name = ' '; }, 'Prompt 1: Name is required'],
+    ['VAL-P3', c => { c.prompts[0].name = 'x'.repeat(51); }, 'Prompt 1: Name must be 50 characters or less'],
+    ['VAL-P4', c => { c.prompts[0].text = '  '; }, 'Prompt 1: Text is required'],
+    ['VAL-P5', c => { c.prompts.push({ id: 'prompt_2_bbbbb', name: 'fit match', text: 'U' }); }, 'Duplicate prompt name "fit match"'],
+    ['VAL-P6', c => { c.prompts.push({ id: FIT_MATCH.id, name: 'Other', text: 'U' }); }, `Duplicate prompt ID "${FIT_MATCH.id}"`],
+    ['VAL-P7', c => { c.prompts[0].id = 'bad id'; c.menus[0].actions[0].promptId = 'bad id'; }, 'Prompt 1: Invalid ID format'],
+    ['VAL-P8', c => { c.menus[0].actions[0].promptId = 'prompt_9_zzzzz'; }, 'references missing prompt "prompt_9_zzzzz"'],
+    ['VAL-P10', c => { c.menus[0].actions[0].prompt = ''; }, 'Prompt is required'],
+    ['VAL-P11', c => { delete c.prompts; }, 'prompts must be an array'],
+  ];
+
+  test('VAL-P1: a valid v4 config has no errors', async ({ optionsPage }) => {
+    expect(await validate(optionsPage, baseConfig())).toEqual([]);
+  });
+
+  for (const [id, mutate, expected] of cases) {
+    test(`${id}: rejects with "${expected}"`, async ({ optionsPage }) => {
+      const config = baseConfig();
+      mutate(config);
+      const errors = await validate(optionsPage, config);
+      expect(errors.join('; ')).toContain(expected);
+    });
+  }
+
+  test('VAL-P9: allowDanglingPromptRefs accepts a missing prompt reference', async ({ optionsPage }) => {
+    const config = baseConfig();
+    config.menus[0].actions[0].promptId = 'prompt_9_zzzzz';
+    expect(await validate(optionsPage, config, { allowDanglingPromptRefs: true })).toEqual([]);
   });
 
 });

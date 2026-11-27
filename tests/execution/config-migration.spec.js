@@ -1,5 +1,6 @@
 // tests/execution/config-migration.spec.js
 import { test, expect } from '../fixtures/extension.js';
+import { seedConfig, readStoredConfig, v4Config, testAction, FIT_MATCH } from '../fixtures/config-helpers.js';
 
 /**
  * Config Migration Tests
@@ -50,7 +51,7 @@ test.describe('Config Migration', () => {
 
     // Storage must now contain V3
     const stored = await page.evaluate(() => new Promise(r => chrome.storage.sync.get('config', ({ config }) => r(config))));
-    expect(stored.version).toBe(3);
+    expect(stored.version).toBe(4);
     expect(stored.menus).toHaveLength(1);
     expect(stored.menus[0].name).toBe('My Migration Menu');
     expect(stored.menus[0].customGptUrl).toBe('https://chatgpt.com/g/g-mig01');
@@ -90,7 +91,7 @@ test.describe('Config Migration', () => {
     await page.waitForTimeout(300);
 
     const stored = await page.evaluate(() => new Promise(r => chrome.storage.sync.get('config', ({ config }) => r(config))));
-    expect(stored.version).toBe(3);
+    expect(stored.version).toBe(4);
     // contextMenuTitle absent → falls back to "Send to ChatGPT"
     expect(stored.menus[0].name).toBe('Send to ChatGPT');
     // autoSubmit absent → defaults to true
@@ -132,7 +133,7 @@ test.describe('Config Migration', () => {
     await page.waitForTimeout(300);
 
     const stored = await page.evaluate(() => new Promise(r => chrome.storage.sync.get('config', ({ config }) => r(config))));
-    expect(stored.version).toBe(3);
+    expect(stored.version).toBe(4);
     expect(stored.menus[0].name).toBe('V1 Legacy Menu');
     expect(stored.menus[0].autoSubmit).toBe(false);
     expect(stored.menus[0].actions[0].title).toBe('Translate');
@@ -169,7 +170,7 @@ test.describe('Config Migration', () => {
     await page.waitForTimeout(300);
 
     const stored = await page.evaluate(() => new Promise(r => chrome.storage.sync.get('config', ({ config }) => r(config))));
-    expect(stored.version).toBe(3);
+    expect(stored.version).toBe(4);
     const menu = stored.menus[0];
     expect(menu.actions).toHaveLength(2);
     expect(menu.actions[0].title).toBe('Action A');
@@ -179,6 +180,25 @@ test.describe('Config Migration', () => {
     expect(menu.actions[1].enabled).toBe(false);
     expect(menu.runAllEnabled).toBe(true);
     expect(menu.runAllShortcut).toBe('Ctrl+Shift+R');
+  });
+
+  test('MIG-05: v3 config migrates to v4 with an empty library', async ({ optionsPage }) => {
+    const v3 = { ...v4Config({ actions: [testAction({ prompt: 'Manual text' })] }), version: 3 };
+    delete v3.prompts;
+    await seedConfig(optionsPage, v3);
+
+    const stored = await readStoredConfig(optionsPage);
+    expect(stored.version).toBe(4);
+    expect(stored.prompts).toEqual([]);
+    const action = stored.menus[0].actions[0];
+    expect(action.prompt).toBe('Manual text');
+    expect('promptId' in action).toBe(false);
+  });
+
+  test('MIG-06: v4 config is not rewritten', async ({ optionsPage }) => {
+    const v4 = v4Config({ prompts: [FIT_MATCH], actions: [testAction({ promptId: FIT_MATCH.id })] });
+    await seedConfig(optionsPage, v4);
+    expect(await readStoredConfig(optionsPage)).toEqual(v4);
   });
 
 });
