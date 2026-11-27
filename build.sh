@@ -86,6 +86,16 @@ ZIP_SIZE=$(du -h "$BUILD_DIR/$OUTPUT_ZIP" | cut -f1)
 echo -e "${GREEN}✓ Created $BUILD_DIR/$OUTPUT_ZIP ($ZIP_SIZE)${NC}"
 echo ""
 
+# Mirror the package into a fixed folder for local testing. Chrome derives an
+# unpacked extension's ID from its folder path, so loading build/dev/ once and
+# clicking Reload after each build keeps the same ID and stored settings.
+DEV_DIR="$BUILD_DIR/dev"
+echo -e "${YELLOW}Updating $DEV_DIR for local testing...${NC}"
+mkdir -p "$DEV_DIR"
+rsync -a --delete "$BUILD_TEMP/" "$DEV_DIR/"
+echo -e "${GREEN}✓ $DEV_DIR now holds v${VERSION}${NC}"
+echo ""
+
 # Cleanup temporary build directory
 echo -e "${YELLOW}Cleaning up temporary build directory...${NC}"
 rm -rf "$BUILD_TEMP"
@@ -99,7 +109,7 @@ echo -e "${BLUE}Package: ${NC}$BUILD_DIR/$OUTPUT_ZIP"
 echo -e "${BLUE}Size: ${NC}$ZIP_SIZE"
 echo ""
 echo -e "${YELLOW}Next steps:${NC}"
-echo "1. Test the ZIP by loading it as an unpacked extension in Chrome"
+echo "1. Test locally: load $DEV_DIR as an unpacked extension once, then click Reload on its card after each build"
 echo "2. Go to chrome.google.com/webstore/devconsole"
 echo "3. Upload $BUILD_DIR/$OUTPUT_ZIP"
 echo "4. Complete the store listing with screenshots and description"
