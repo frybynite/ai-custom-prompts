@@ -652,8 +652,11 @@ header .header-icon {
   font-size: 13px;
   color: #3c4043;
   white-space: pre-wrap;
-  max-height: 120px;
+  /* Starts at 120px; drag the corner to show more of the prompt */
+  height: 120px;
+  min-height: 40px;
   overflow-y: auto;
+  resize: vertical;
 }
 
 .modal-input {

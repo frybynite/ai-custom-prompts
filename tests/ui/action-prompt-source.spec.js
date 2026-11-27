@@ -115,4 +115,13 @@ test.describe('Action prompt source', () => {
     await expect(optionsPage.locator('#tab-prompts')).toHaveClass(/active/);
     await expect(optionsPage.locator('#promptName')).toHaveValue('Fit Match');
   });
+  test('APS-10: the library preview can be resized vertically', async ({ optionsPage }) => {
+    await seedConfig(optionsPage, linkedSeed());
+    const style = await action(optionsPage).locator('.action-prompt-preview').evaluate(el => {
+      const cs = getComputedStyle(el);
+      return { resize: cs.resize, maxHeight: cs.maxHeight };
+    });
+    expect(style.resize).toBe('vertical');
+    expect(style.maxHeight).toBe('none');
+  });
 });
