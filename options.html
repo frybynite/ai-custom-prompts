@@ -48,6 +48,8 @@
         </div>
         <div class="modal-body">
           <p id="modal-message"></p>
+          <input type="text" id="modal-input" class="modal-input hidden" maxlength="50" />
+          <p id="modal-input-error" class="modal-input-error hidden"></p>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn-secondary" id="modal-cancel" style="display: none;">Cancel</button>
@@ -279,7 +281,20 @@
       <div class="action-body">
         <div class="form-group">
           <label>Prompt <span class="required">*</span></label>
-          <textarea class="action-prompt" placeholder="Prompt to send to GPT..." rows="2"></textarea>
+          <div class="prompt-source">
+            <label><input type="radio" class="action-prompt-source" value="manual" /> Manual</label>
+            <label><input type="radio" class="action-prompt-source" value="library" /> From library</label>
+            <span class="inline-hint library-empty-hint hidden">Create prompts in the Prompts tab</span>
+          </div>
+          <div class="prompt-manual">
+            <textarea class="action-prompt" placeholder="Prompt to send to GPT..." rows="2"></textarea>
+            <button type="button" class="btn-link btn-add-to-prompts">Add to Prompts</button>
+          </div>
+          <div class="prompt-library hidden">
+            <select class="action-prompt-select" aria-label="Library prompt"></select>
+            <div class="action-prompt-preview"></div>
+            <button type="button" class="btn-link btn-edit-in-prompts">Edit in Prompts</button>
+          </div>
         </div>
         <div class="form-group">
           <label>

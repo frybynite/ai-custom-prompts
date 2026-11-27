@@ -1,6 +1,6 @@
 import { getConfig, saveConfig, validateConfig } from './config.js';
 import { isDebugEnabled, setDebugEnabled, debugLogSync as debugLog } from './debug.js';
-import { validatePromptName } from './prompt-library.js';
+import { validatePromptName, findPrompt, generatePromptId, sortPromptsByName } from './prompt-library.js';
 import { initPromptsTab } from './options-prompts.js';
 
 // ====== DOM ELEMENTS ======
@@ -63,6 +63,8 @@ const modalMessage = document.getElementById('modal-message');
 const modalClose = document.getElementById('modal-close');
 const modalOk = document.getElementById('modal-ok');
 const modalCancel = document.getElementById('modal-cancel');
+const modalInput = document.getElementById('modal-input');
+const modalInputError = document.getElementById('modal-input-error');
 
 // ====== PLATFORM DETECTION ======
 const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
@@ -483,10 +485,11 @@ function syncFormToConfig() {
   menu.actions = [];
   const actionItems = actionsListContainer.querySelectorAll('.action-item');
   actionItems.forEach((item, index) => {
+    const { promptId, prompt } = readActionPrompt(item);
     const action = {
       id: item.dataset.actionId,
       title: item.querySelector('.action-title').value.trim(),
-      prompt: item.querySelector('.action-prompt').value.trim(),
+      prompt,
       shortcut: extractRawShortcut(item.querySelector('.action-shortcut').value),
       enabled: item.querySelector('.action-enabled').checked,
       order: index + 1,
@@ -494,7 +497,7 @@ function syncFormToConfig() {
         ? (item.querySelector('.action-custom-url')?.value || '').trim()
         : ''
     };
-    if (item.dataset.promptId) action.promptId = item.dataset.promptId;
+    if (promptId) action.promptId = promptId;
     menu.actions.push(action);
   });
 }
@@ -519,7 +522,9 @@ function captureFormState() {
       id: item.dataset.actionId,
       order: index + 1,
       title: item.querySelector('.action-title').value.trim(),
-      prompt: item.querySelector('.action-prompt').value.trim(),
+      // Library text is left out so library edits don't mark menus dirty
+      promptId: isLibraryMode(item) ? item.querySelector('.action-prompt-select').value : '',
+      prompt: isLibraryMode(item) ? '' : item.querySelector('.action-prompt').value.trim(),
       shortcut: extractRawShortcut(item.querySelector('.action-shortcut').value),
       enabled: item.querySelector('.action-enabled').checked,
       customGptUrl: item.querySelector('.action-custom-url-enabled').checked
@@ -553,6 +558,7 @@ function compareFormStates(state1, state2) {
     if (a1.order !== a2.order) return true;
     if (a1.title !== a2.title) return true;
     if (a1.prompt !== a2.prompt) return true;
+    if (a1.promptId !== a2.promptId) return true;
     if (a1.shortcut !== a2.shortcut) return true;
     if (a1.enabled !== a2.enabled) return true;
     if (a1.customGptUrl !== a2.customGptUrl) return true;
@@ -883,7 +889,6 @@ function createActionElement(action, index) {
 
   actionItem.dataset.actionId = action.id;
   actionItem.dataset.order = action.order;
-  if (action.promptId) actionItem.dataset.promptId = action.promptId;
 
   const titleInput = actionItem.querySelector('.action-title');
   const promptInput = actionItem.querySelector('.action-prompt');
@@ -891,8 +896,9 @@ function createActionElement(action, index) {
   const enabledCheckbox = actionItem.querySelector('.action-enabled');
 
   titleInput.value = action.title;
-  promptInput.value = action.prompt;
+  promptInput.value = action.promptId ? '' : action.prompt;
   enabledCheckbox.checked = action.enabled;
+  setupActionPromptSource(actionItem, action);
 
   const customUrlCheckbox = actionItem.querySelector('.action-custom-url-enabled');
   const customUrlInput = actionItem.querySelector('.action-custom-url');
@@ -916,8 +922,145 @@ function createActionElement(action, index) {
   return actionItem;
 }
 
+// ====== ACTION PROMPT SOURCE ======
+function isLibraryMode(actionItem) {
+  return actionItem.querySelector('.action-prompt-source[value="library"]').checked;
+}
+
+// The prompt fields an action stores: a manual prompt, or a library link
+// plus a cached copy of the library text.
+function readActionPrompt(actionItem) {
+  if (isLibraryMode(actionItem)) {
+    const promptId = actionItem.querySelector('.action-prompt-select').value;
+    return { promptId, prompt: findPrompt(currentConfig, promptId)?.text ?? '' };
+  }
+  return { promptId: '', prompt: actionItem.querySelector('.action-prompt').value.trim() };
+}
+
+function populatePromptSelect(actionItem, selectedId) {
+  const select = actionItem.querySelector('.action-prompt-select');
+  select.innerHTML = '';
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.disabled = true;
+  placeholder.text = selectedId && !findPrompt(currentConfig, selectedId) ? '(missing prompt)' : '— Choose a prompt —';
+  select.appendChild(placeholder);
+  for (const prompt of sortPromptsByName(currentConfig.prompts)) {
+    const option = document.createElement('option');
+    option.value = prompt.id;
+    option.text = prompt.name;
+    select.appendChild(option);
+  }
+  select.value = findPrompt(currentConfig, selectedId) ? selectedId : '';
+}
+
+function updatePromptPreview(actionItem) {
+  const select = actionItem.querySelector('.action-prompt-select');
+  actionItem.querySelector('.action-prompt-preview').textContent = findPrompt(currentConfig, select.value)?.text ?? '';
+}
+
+function setPromptSourceMode(actionItem, mode) {
+  actionItem.querySelector(`.action-prompt-source[value="${mode}"]`).checked = true;
+  actionItem.querySelector('.prompt-manual').classList.toggle('hidden', mode !== 'manual');
+  actionItem.querySelector('.prompt-library').classList.toggle('hidden', mode !== 'library');
+}
+
+function setLibraryAvailable(actionItem, hasLinkedPrompt) {
+  const libraryEmpty = (currentConfig.prompts ?? []).length === 0;
+  // A broken link stays selectable so the user can see and fix it
+  actionItem.querySelector('.action-prompt-source[value="library"]').disabled = libraryEmpty && !hasLinkedPrompt;
+  actionItem.querySelector('.library-empty-hint').classList.toggle('hidden', !libraryEmpty);
+}
+
+function setupActionPromptSource(actionItem, action) {
+  actionItem.querySelectorAll('.action-prompt-source').forEach(radio => {
+    radio.name = `prompt-source-${action.id}`;
+  });
+  setLibraryAvailable(actionItem, !!action.promptId);
+  populatePromptSelect(actionItem, action.promptId);
+  updatePromptPreview(actionItem);
+  setPromptSourceMode(actionItem, action.promptId ? 'library' : 'manual');
+}
+
+// Re-renders every visible action's prompt dropdown, e.g. after a new prompt is added.
+function refreshPromptSelects() {
+  actionsListContainer.querySelectorAll('.action-item').forEach(item => {
+    populatePromptSelect(item, item.querySelector('.action-prompt-select').value);
+    updatePromptPreview(item);
+    setLibraryAvailable(item, isLibraryMode(item));
+  });
+}
+
+function attachPromptSourceListeners(actionItem) {
+  const promptInput = actionItem.querySelector('.action-prompt');
+  const select = actionItem.querySelector('.action-prompt-select');
+  const titleInput = actionItem.querySelector('.action-title');
+  let manualDraft = null; // text typed in Manual before switching to library
+
+  actionItem.querySelectorAll('.action-prompt-source').forEach(radio => {
+    radio.addEventListener('change', () => {
+      if (radio.value === 'library') {
+        manualDraft = promptInput.value;
+      } else {
+        // Text typed this session wins; otherwise copy the library text
+        const libraryText = findPrompt(currentConfig, select.value)?.text;
+        promptInput.value = manualDraft?.trim() ? manualDraft : (libraryText ?? manualDraft ?? '');
+        manualDraft = null;
+      }
+      setPromptSourceMode(actionItem, radio.value);
+      checkForChanges();
+    });
+  });
+
+  select.addEventListener('change', () => {
+    select.classList.remove('error');
+    updatePromptPreview(actionItem);
+    if (!titleInput.value.trim()) {
+      titleInput.value = findPrompt(currentConfig, select.value)?.name ?? '';
+      titleInput.classList.remove('error');
+    }
+    checkForChanges();
+  });
+
+  actionItem.querySelector('.btn-add-to-prompts').addEventListener('click', async () => {
+    const text = promptInput.value.trim();
+    if (!text) {
+      promptInput.classList.add('error');
+      showError('Enter the prompt text before adding it to Prompts');
+      return;
+    }
+    const name = await showTextInputModal(
+      'Add to Prompts',
+      'Name for the new library prompt:',
+      titleInput.value.trim(),
+      value => validatePromptName(value, currentConfig.prompts)
+    );
+    if (name === null) return;
+
+    const prompt = { id: generatePromptId(), name, text };
+    currentConfig.prompts.push(prompt);
+    manualDraft = null;
+    setPromptSourceMode(actionItem, 'library');
+    select.value = '';
+    refreshPromptSelects();
+    select.value = prompt.id;
+    updatePromptPreview(actionItem);
+    checkForChanges();
+    updateTabIndicators();
+  });
+
+  actionItem.querySelector('.btn-edit-in-prompts').addEventListener('click', () => {
+    if (!findPrompt(currentConfig, select.value)) return;
+    switchTab('prompts');
+    promptsTab.selectPrompt(select.value);
+    updateDeleteButtons();
+  });
+}
+
 // ====== ACTION EVENT LISTENERS ======
 function attachActionEventListeners(actionItem) {
+  attachPromptSourceListeners(actionItem);
+
   const moveUpBtn = actionItem.querySelector('[data-action="move-up"]');
   moveUpBtn.addEventListener('click', () => moveActionUp(actionItem));
 
@@ -1330,7 +1473,7 @@ async function handleSave() {
     // Keep in-memory edits of the selected menu when saving from the Prompts tab
     if (activeTab === 'prompts') syncFormToConfig();
 
-    document.querySelectorAll('.action-title, .action-prompt').forEach(input => {
+    document.querySelectorAll('.action-title, .action-prompt, .action-prompt-select').forEach(input => {
       input.classList.remove('error');
     });
 
@@ -1378,15 +1521,16 @@ async function collectMenuFormForSave(menu) {
     const enabled = item.querySelector('.action-enabled').checked;
 
     const title = titleInput.value.trim();
-    const prompt = promptInput.value.trim();
+    const { promptId, prompt } = readActionPrompt(item);
+    const libraryMode = isLibraryMode(item);
 
     if (!title) {
       titleInput.classList.add('error');
       hasEmptyRequiredFields = true;
     }
 
-    if (!prompt) {
-      promptInput.classList.add('error');
+    if (libraryMode ? !findPrompt(currentConfig, promptId) : !prompt) {
+      (libraryMode ? item.querySelector('.action-prompt-select') : promptInput).classList.add('error');
       hasEmptyRequiredFields = true;
     }
 
@@ -1401,7 +1545,7 @@ async function collectMenuFormForSave(menu) {
         ? (item.querySelector('.action-custom-url')?.value || '').trim()
         : ''
     };
-    if (item.dataset.promptId) savedAction.promptId = item.dataset.promptId;
+    if (promptId) savedAction.promptId = promptId;
     menu.actions.push(savedAction);
   });
 
@@ -1620,7 +1764,14 @@ function hideAllBanners() {
 }
 
 // ====== MODAL DIALOG ======
+function hideModalInput() {
+  modalInput.classList.add('hidden');
+  modalInputError.classList.add('hidden');
+  modalInputError.textContent = '';
+}
+
 function showModal(title, message, type = 'info') {
+  hideModalInput();
   modalTitle.textContent = title;
   modalMessage.textContent = message;
   
@@ -1658,8 +1809,71 @@ function hideModal() {
 }
 
 // Show confirmation modal (returns Promise<boolean>)
+// Asks for one line of text. Resolves to the trimmed value, or null on cancel.
+// validate(value) returns an error message to keep the modal open, or null.
+function showTextInputModal(title, label, initialValue = '', validate = () => null) {
+  return new Promise((resolve) => {
+    modalTitle.textContent = title;
+    modalTitle.style.color = '#202124';
+    modalMessage.textContent = label;
+    modalDialog.className = 'modal-dialog modal-info';
+    modalIcon.textContent = '';
+    modalCancel.style.display = 'inline-block';
+    modalOk.textContent = 'Add';
+    modalInput.value = initialValue;
+    modalInput.classList.remove('hidden');
+    modalInputError.classList.add('hidden');
+
+    const cleanup = () => {
+      modalOk.removeEventListener('click', okHandler);
+      modalCancel.removeEventListener('click', cancelHandler);
+      modalInput.removeEventListener('keydown', enterHandler);
+      document.removeEventListener('keydown', escapeHandler);
+    };
+    const okHandler = () => {
+      const error = validate(modalInput.value);
+      if (error) {
+        modalInputError.textContent = error;
+        modalInputError.classList.remove('hidden');
+        modalInput.focus();
+        return;
+      }
+      cleanup();
+      hideModal();
+      hideModalInput();
+      resolve(modalInput.value.trim());
+    };
+    const cancelHandler = () => {
+      cleanup();
+      hideModal();
+      hideModalInput();
+      resolve(null);
+    };
+    const enterHandler = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        okHandler();
+      }
+    };
+    const escapeHandler = (e) => {
+      if (e.key === 'Escape') cancelHandler();
+    };
+
+    modalOk.addEventListener('click', okHandler);
+    modalCancel.addEventListener('click', cancelHandler);
+    modalInput.addEventListener('keydown', enterHandler);
+    document.addEventListener('keydown', escapeHandler);
+
+    modalOverlay.classList.remove('hidden');
+    setTimeout(() => modalOverlay.classList.add('show'), 10);
+    modalInput.focus();
+    modalInput.select();
+  });
+}
+
 function showConfirmModal(title, message, type = 'warning') {
   return new Promise((resolve) => {
+    hideModalInput();
     modalTitle.textContent = title;
     modalMessage.textContent = message;
 
