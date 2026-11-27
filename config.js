@@ -1,5 +1,5 @@
 import { debugLogSync as debugLog } from './debug.js';
-import { findPrompt } from './prompt-library.js';
+import { findPrompt, refreshCachedPrompts } from './prompt-library.js';
 
 // ====== CONFIG VERSION ======
 const CURRENT_CONFIG_VERSION = 4;
@@ -404,6 +404,19 @@ function validateV3Config(config, { allowDanglingPromptRefs = false } = {}) {
   return errors;
 }
 
+const NEWER_VERSION_MESSAGE = 'This configuration was saved by a newer version of the extension. Update the extension to edit it.';
+const QUOTA_MESSAGE = 'Configuration is too large to save (8 KB limit). Shorten or remove some prompts.';
+
+function isNewerConfigVersion(version) {
+  return typeof version === 'number' && version > CURRENT_CONFIG_VERSION;
+}
+
+async function getStoredConfigVersion() {
+  const { config } = await chrome.storage.sync.get('config');
+  if (!config) return null;
+  return config.version || 1;
+}
+
 // ====== GET CONFIGURATION ======
 async function getConfig() {
   try {
@@ -415,18 +428,20 @@ async function getConfig() {
       return JSON.parse(JSON.stringify(defaultConfig));
     }
 
-    // Migrate config if needed
+    // A config written by a newer extension version is never migrated or written back
     const originalVersion = config.version || 1;
-    const migratedConfig = migrateConfigVersion(config);
+    const isNewer = isNewerConfigVersion(originalVersion);
+    const migratedConfig = isNewer ? config : migrateConfigVersion(config);
 
-    // If migration happened, save the migrated config
-    if (originalVersion !== CURRENT_CONFIG_VERSION) {
+    // Broken prompt references are tolerated on load so the UI can flag them
+    const errors = validateConfig(migratedConfig, { allowDanglingPromptRefs: true });
+
+    // Save the migrated config only if it changed version and is valid
+    if (!isNewer && originalVersion !== CURRENT_CONFIG_VERSION && errors.length === 0) {
       debugLog('[Config] Saving migrated config');
       await chrome.storage.sync.set({ config: migratedConfig });
     }
 
-    // Validate migrated config
-    const errors = validateConfig(migratedConfig);
     if (errors.length > 0) {
       console.error('[Config] Validation failed, using defaults:', errors);
       return JSON.parse(JSON.stringify(defaultConfig));
@@ -442,6 +457,14 @@ async function getConfig() {
 
 // ====== SAVE CONFIGURATION ======
 async function saveConfig(config) {
+  // Never overwrite a config written by a newer extension version
+  if (isNewerConfigVersion(await getStoredConfigVersion())) {
+    throw new Error(NEWER_VERSION_MESSAGE);
+  }
+
+  // Linked actions carry a cached copy of their library text for older versions
+  refreshCachedPrompts(config);
+
   // Validate before saving
   const errors = validateConfig(config);
   if (errors.length > 0) {
@@ -449,7 +472,14 @@ async function saveConfig(config) {
   }
 
   // Save to storage
-  await chrome.storage.sync.set({ config });
+  try {
+    await chrome.storage.sync.set({ config });
+  } catch (e) {
+    if (/quota/i.test(e?.message ?? '')) {
+      throw new Error(QUOTA_MESSAGE);
+    }
+    throw e;
+  }
   debugLog('[Config] Saved successfully');
 }
 
@@ -471,4 +501,7 @@ async function migrateConfig() {
 }
 
 // ====== EXPORTS ======
-export { validateConfig, getConfig, saveConfig, migrateConfig, migrateConfigVersion, CURRENT_CONFIG_VERSION };
+export {
+  validateConfig, getConfig, saveConfig, migrateConfig, migrateConfigVersion,
+  CURRENT_CONFIG_VERSION, getStoredConfigVersion, isNewerConfigVersion
+};

@@ -1,6 +1,6 @@
 // tests/execution/config-validation.spec.js
 import { test, expect } from '../fixtures/extension.js';
-import { v4Config, testAction, FIT_MATCH } from '../fixtures/config-helpers.js';
+import { v4Config, testAction, FIT_MATCH, seedConfig, readStoredConfig } from '../fixtures/config-helpers.js';
 
 /**
  * Config Validation Edge Case Tests
@@ -192,6 +192,58 @@ test.describe('Config Validation Edge Cases', () => {
     const config = baseConfig();
     config.menus[0].actions[0].promptId = 'prompt_9_zzzzz';
     expect(await validate(optionsPage, config, { allowDanglingPromptRefs: true })).toEqual([]);
+  });
+
+  // ====== Guarded writes ======
+
+  const NEWER_VERSION_MESSAGE = 'This configuration was saved by a newer version of the extension. Update the extension to edit it.';
+  const QUOTA_MESSAGE = 'Configuration is too large to save (8 KB limit). Shorten or remove some prompts.';
+
+  // Calls saveConfig(config) in the page; returns the error message or null.
+  async function trySave(page, config) {
+    return page.evaluate(async (cfg) => {
+      const { saveConfig } = await import('./config.js');
+      try { await saveConfig(cfg); return null; } catch (e) { return e.message; }
+    }, config);
+  }
+
+  test('GRD-01: getConfig does not write a config from a newer version', async ({ optionsPage }) => {
+    const v5 = { ...baseConfig(), version: 5 };
+    await seedConfig(optionsPage, v5);
+    expect(await readStoredConfig(optionsPage)).toEqual(v5);
+  });
+
+  test('GRD-02: saveConfig refuses when storage holds a newer version', async ({ optionsPage }) => {
+    const v5 = { ...baseConfig(), version: 5 };
+    await seedConfig(optionsPage, v5);
+    expect(await trySave(optionsPage, baseConfig())).toBe(NEWER_VERSION_MESSAGE);
+    expect((await readStoredConfig(optionsPage)).version).toBe(5);
+  });
+
+  test('GRD-03: getConfig skips the migration write when the migrated config is invalid', async ({ optionsPage }) => {
+    const v3 = { ...v4Config({ actions: [testAction({ prompt: '' })] }), version: 3 };
+    delete v3.prompts;
+    await seedConfig(optionsPage, v3);
+    expect((await readStoredConfig(optionsPage)).version).toBe(3);
+  });
+
+  test('GRD-04: getConfig keeps a config with a broken prompt reference', async ({ optionsPage }) => {
+    const broken = v4Config({ actions: [testAction({ promptId: 'prompt_9_zzzzz', prompt: 'cached' })] });
+    await seedConfig(optionsPage, broken);
+    const loaded = await optionsPage.evaluate(async () => (await import('./config.js')).getConfig());
+    expect(loaded.menus[0].id).toBe('menu_t');
+    expect(loaded.menus[0].actions[0].promptId).toBe('prompt_9_zzzzz');
+  });
+
+  test('GRD-05: saveConfig refreshes cached prompt text', async ({ optionsPage }) => {
+    const config = v4Config({ prompts: [{ ...FIT_MATCH }], actions: [testAction({ promptId: FIT_MATCH.id, prompt: '' })] });
+    expect(await trySave(optionsPage, config)).toBeNull();
+    expect((await readStoredConfig(optionsPage)).menus[0].actions[0].prompt).toBe('T');
+  });
+
+  test('GRD-06: saveConfig reports quota errors in plain words', async ({ optionsPage }) => {
+    const config = v4Config({ prompts: [{ ...FIT_MATCH, text: 'x'.repeat(9000) }], actions: [testAction({ promptId: FIT_MATCH.id })] });
+    expect(await trySave(optionsPage, config)).toBe(QUOTA_MESSAGE);
   });
 
 });
