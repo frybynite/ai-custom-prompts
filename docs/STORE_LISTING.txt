@@ -1,30 +1,42 @@
-AI Custom Prompts transforms how you interact with AI agents like ChatGPT, Gemini, and Claude. Select any text on any webpage, press a keyboard shortcut or use the context menu, and instantly send it to your custom AI agent with pre-configured prompts. No more copying, switching tabs, pasting, and retyping the same instructions.
+AI Custom Prompts sends selected text to ChatGPT, Gemini or Claude together with a prompt you've saved. Select text on any webpage, then press a keyboard shortcut or right-click, and your AI assistant opens with the prompt and the text filled in. No copying, switching tabs, pasting or retyping the same instructions.
 
-Everything is stored locally with full import/export support for backups and sharing. No data collection, no tracking, no external servers - just a fast, privacy-focused productivity tool.
+🆕 New in Version 5.0
+- A prompt library. Save a prompt once and use it in any menu or action.
+- Edit a library prompt and every action that uses it gets the change.
+- "Add to Prompts" turns an existing action's prompt into a library prompt.
 
 ✨ KEY FEATURES
 
 🎯 Custom Prompts
-Create unlimited custom actions with personalized prompts. Whether you're analyzing job postings, summarizing articles, or processing code, configure prompts that match your needs.
+Create as many actions as you need, each with its own prompt. Use them to analyze job postings, summarize articles, review code, or anything else you ask an AI assistant to do again and again.
+
+📚 Prompt Library
+Keep reusable prompts in one place. Link actions to a library prompt, then update it once to change every action that uses it.
+
+🗂️ Multiple Menus
+Up to 10 right-click menus, each with its own AI assistant URL, auto-submit setting and actions. Any action can also send to a different URL than its menu.
+
+🤖 ChatGPT, Gemini and Claude
+Works with ChatGPT and custom GPTs, Gemini and Gems, and Claude and Claude Projects.
 
 ⌨️ Keyboard Shortcuts
-Assign custom keyboard shortcuts to any action. Select text, press your shortcut (e.g., Alt+Shift+J), and watch it instantly appear in your AI agent with your custom prompt.
+Assign a shortcut to any action, for example Alt+Shift+J. Select text, press the shortcut, and the prompt opens in your AI assistant.
 
 🚀 Run All Actions
-Process selected text through multiple prompts simultaneously in parallel tabs. Perfect for comprehensive analysis from different angles.
+Send the selected text through every action in a menu at once, each in its own tab.
 
 ⚙️ Fully Configurable
-• Add, edit, remove, and reorder actions with drag-and-drop
-• Customize keyboard shortcuts for Mac and Windows
-• Configure context menu titles
-• Enable/disable auto-submit
-• Hamburger menu for quick access to settings and tools
+• Add, edit, remove and drag to reorder menus and actions
+• Keyboard shortcuts on Mac and Windows
+• Name each menu; the name is its right-click menu title
+• Turn auto-submit on or off for each menu
+• Enable or disable individual actions
 
 🔄 Smart Tab Management
-Automatically opens or focuses your agent tab. No manual tab juggling.
+Opens your AI assistant's tab, or switches to it if it's already open.
 
-📤 Import/Export & Settings Menu
-Access export, import, and debug logging through the convenient hamburger menu (☰). Backup your configuration to JSON, share it with colleagues, or import configurations from others. Debug logging helps troubleshoot issues when needed.
+📤 Import, Export and Debug Logging
+From the ☰ menu, back up your configuration to a JSON file, share it with colleagues, import someone else's, or turn on debug logging to troubleshoot.
 
 🎓 PERFECT FOR
 
@@ -33,38 +45,27 @@ Access export, import, and debug logging through the convenient hamburger menu (
 • Writers getting feedback and editing suggestions
 • Developers analyzing code and documentation
 • Students processing study materials
-• Anyone who frequently uses AI agents with custom GPTs/Gems/Projects
+• Anyone who uses custom GPTs, Gems or Claude Projects
 
 💡 HOW IT WORKS
 
-1. [Optional] Configure your custom URL with your AI Agent
-  * Once completed, copy the URL of your custom link
-  * Alternatively, use the default AI agent URL for each request.
-2. Create actions with custom prompts that will be sent to your custom AI agent along with the selected text
-  * In browser enter chrome://extensions/
-  * Find AI Custom Prompts
-  * Click Details
-  * Scroll down to choose Extension Options
-  * Fill out options form, including your custom URL and desired actions
-  * Save your configuration
-3. Navigate to a webpage and select any text
-  * NOTE that if you want to use on an open tab it is best to refresh that tab after saving any settings changes
-4. Right-click or use keyboard shortcut to execute that action / prompt
-5. A new window is created with your prompt text and selected text for your Custom ChatGPT which can optionally be submitted automatically.
+1. Click the AI Custom Prompts toolbar icon and choose Change Settings.
+2. Create a menu and set its AI assistant URL. Use the default ChatGPT, Gemini or Claude address, or paste the link to your custom GPT, Gem or Claude Project.
+3. Add actions. Give each one a title and a prompt, typed in or picked from your prompt library, and optionally a keyboard shortcut. Save.
+4. Select text on any webpage. Right-click and choose an action, or press its shortcut. Tabs that were already open need a refresh before new shortcuts work.
+5. Your AI assistant opens with the prompt and the selected text filled in, and submits it if auto-submit is on.
 
 🔒 PRIVACY & SECURITY
 
-• No data collection or tracking
-• All settings stored locally in Chrome sync storage
-• Open source - review the code on GitHub
-• MIT Licensed
-• No external servers or analytics
-
+• No data collection, tracking or analytics
+• Settings are kept in Chrome sync storage, so they follow you to other devices if Chrome sync is on
+• The extension has no servers of its own; selected text goes only to the AI assistant you choose
+• Open source under the MIT License; review the code on GitHub
 
 📋 REQUIREMENTS
 
-• If using a custom GPT/Gem/Project you may need a subscription. Check with your provider.
 • Chrome browser
+• An account with your AI assistant. Custom GPTs, Gems and Claude Projects may need a paid plan.
 
 🔗 LINKS
 
@@ -80,7 +81,7 @@ Open an issue on GitHub or check the documentation in the repository.
 
 ---
 
-*AI Custom Prompts is not affiliated with OpenAI, Google, or Anthropic. Each vendor owns their own trademark.*
+*AI Custom Prompts is not affiliated with OpenAI, Google, or Anthropic. "ChatGPT", "Gemini", and "Claude" are trademarks of OpenAI, Google, and Anthropic respectively.*
 
 
 Privacy Policy URL: https://github.com/frybynite/chatgpt-query-extension/blob/main/PRIVACY.md
@@ -91,18 +92,18 @@ Homepage URL: https://github.com/frybynite/chatgpt-query-extension
 
 * Why does this extension need `<all_urls>` content script permission?
 
-The extension provides customizable keyboard shortcuts that allow users to trigger custom AI prompts from any website. For these shortcuts to work consistently across all websites (job boards, documentation sites, emails, social media, etc.), the lightweight keyboard listener must be available on all pages.
+The extension provides customizable keyboard shortcuts that trigger AI prompts from any website. For these shortcuts to work on every site (job boards, documentation, email, social media), a small keyboard listener has to run on all pages.
 
 The content script:
-- Only listens for keyboard shortcuts
-- Does not read page content or collect any data
-- Only sends a message to the background script when a configured shortcut is pressed
-- Is minimal (~100 lines) and can be reviewed in the open source repository
+- Listens only for the keyboard shortcuts the user has configured
+- Reads the selected text only when one of those shortcuts is pressed, and reads nothing else on the page
+- Sends that text to the extension's background script, which passes it to the AI assistant the user chose
+- Is about 300 lines and can be reviewed in the open source repository
 
-Users expect keyboard shortcuts to work everywhere, which is why we need this broad permission. The extension does not use this permission for any data collection or tracking.
+The extension does not use this permission for data collection or tracking.
 
 Full permissions justification available at:
-https://github.com/frybynite/chatgpt-query-extension/blob/main/PERMISSIONS_JUSTIFICATION.md
+https://github.com/frybynite/chatgpt-query-extension/blob/main/docs/PERMISSIONS_JUSTIFICATION.md
 
 
 

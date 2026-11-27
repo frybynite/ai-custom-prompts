@@ -5,6 +5,30 @@ All notable changes to AI Custom Prompts extension will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.0.0] - 2026-11-27
+
+### Added
+- Prompt library. A new Prompts tab in the options sidebar holds named, reusable prompts that you can add, edit and delete.
+- Each action can use a manual prompt or a prompt from the library. Editing a library prompt changes every action linked to it.
+- "Add to Prompts" turns an action's manual prompt into a library prompt and links the action to it.
+- "Edit in Prompts" on a linked action opens that prompt in the Prompts tab.
+- The prompt details panel lists every action that uses the prompt, with links to each one.
+- The library prompt preview in the action editor can be resized by dragging its corner.
+- The Menus and Prompts tabs each show an unsaved-changes dot.
+
+### Changed
+- Config format is now version 4, with a `prompts` list. Older configs and imported files migrate automatically, with an empty library and all actions kept as manual prompts.
+- Deleting a prompt that actions use lists those actions first. On confirm, they keep the prompt's text as a manual prompt.
+- Save, Revert and Revert All cover both menus and prompts.
+- The options sidebar is wider to fit the tabs.
+- An action linked to a prompt that no longer exists shows "(prompt missing)" in the context menu. Clicking it, or pressing its shortcut, opens the options page on that action instead of sending anything.
+- Export refuses a config with a broken prompt link. Import refuses a file with one.
+- Saving shows a plain message when the config exceeds Chrome's 8 KB sync storage limit.
+- The options page becomes read-only if the stored config came from a newer version of the extension.
+
+### Upgrade notes
+- Linked actions also store a copy of their prompt text, so a synced device still running 4.x keeps working. Editing a menu on a 4.x device turns that menu's linked actions back into manual prompts with the same text.
+
 ## [4.0.0] - 2026-03-02
 
 ### Added
