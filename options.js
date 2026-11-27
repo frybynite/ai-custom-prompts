@@ -1,6 +1,12 @@
-import { getConfig, saveConfig, validateConfig } from './config.js';
+import {
+  getConfig, saveConfig, validateConfig, migrateConfigVersion,
+  getStoredConfigVersion, isNewerConfigVersion
+} from './config.js';
 import { isDebugEnabled, setDebugEnabled, debugLogSync as debugLog } from './debug.js';
-import { validatePromptName, findPrompt, generatePromptId, sortPromptsByName, detachMissingPromptRefs } from './prompt-library.js';
+import {
+  validatePromptName, findPrompt, generatePromptId, sortPromptsByName,
+  detachMissingPromptRefs, findBrokenPromptRefs, refreshCachedPrompts
+} from './prompt-library.js';
 import { initPromptsTab } from './options-prompts.js';
 
 // ====== DOM ELEMENTS ======
@@ -258,8 +264,45 @@ async function loadAndRender() {
     // Hide banners and reload reminder
     hideAllBanners();
     reloadReminder.classList.add('hidden');
+
+    await showLoadWarnings();
   } catch (e) {
     showError('Failed to load configuration: ' + e.message);
+  }
+}
+
+const NEWER_VERSION_MESSAGE = 'This configuration was saved by a newer version of the extension. Update the extension to edit it.';
+
+// Flags broken prompt links and newer-version configs, and follows a
+// #menu=<id>&action=<id> link (opened by the background for a broken action).
+async function showLoadWarnings() {
+  const broken = findBrokenPromptRefs(currentConfig);
+  if (broken.length > 0) {
+    const list = broken.map(ref => `${ref.menuName} > ${ref.actionTitle}`).join(', ');
+    showError(`These actions use a prompt that no longer exists: ${list}`);
+  }
+
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const menuId = hash.get('menu');
+  const actionId = hash.get('action');
+  if (menuId && currentConfig.menus.some(m => m.id === menuId)) {
+    selectMenu(menuId);
+    const actionItem = actionId
+      ? actionsListContainer.querySelector(`.action-item[data-action-id="${CSS.escape(actionId)}"]`)
+      : null;
+    if (actionItem) {
+      if (isLibraryMode(actionItem)) actionItem.querySelector('.action-prompt-select').classList.add('error');
+      actionItem.scrollIntoView({ block: 'center' });
+    }
+  }
+
+  const newer = isNewerConfigVersion(await getStoredConfigVersion());
+  saveButton.disabled = newer;
+  importButton.disabled = newer;
+  if (newer) {
+    // Stays visible: the page is read-only until the extension is updated
+    warningBanner.textContent = NEWER_VERSION_MESSAGE;
+    warningBanner.classList.remove('hidden');
   }
 }
 
@@ -1688,6 +1731,13 @@ async function handleExport() {
   try {
     const config = await getConfig();
 
+    // getConfig tolerates broken prompt links; an exported file must not contain them
+    const errors = validateConfig(config);
+    if (errors.length > 0) {
+      showError(`Cannot export: ${errors.join('; ')}`);
+      return;
+    }
+
     const jsonStr = JSON.stringify(config, null, 2);
     const blob = new Blob([jsonStr], { type: 'application/json' });
 
@@ -1717,7 +1767,11 @@ async function handleImportFile(e) {
     if (!file) return;
 
     const text = await file.text();
-    const importedConfig = JSON.parse(text);
+    const parsedConfig = JSON.parse(text);
+    // Bring older files up to the current schema; never rewrite a newer one
+    const importedConfig = isNewerConfigVersion(parsedConfig?.version)
+      ? parsedConfig
+      : migrateConfigVersion(parsedConfig);
 
     // Normalize all shortcuts in the imported config to canonical form
     // This ensures shortcuts work regardless of modifier order in the file
@@ -1748,6 +1802,9 @@ async function handleImportFile(e) {
         importedConfig.globalSettings.runAllShortcut = normalizeShortcutString(importedConfig.globalSettings.runAllShortcut);
       }
     }
+
+    // Linked actions in the file may carry stale or empty cached text
+    refreshCachedPrompts(importedConfig);
 
     const errors = validateConfig(importedConfig);
     if (errors.length > 0) {
