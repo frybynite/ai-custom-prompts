@@ -1,4 +1,5 @@
 import { getConfig, migrateConfig } from './config.js';
+import { resolvePrompt, isBrokenPromptRef, actionMenuTitle } from './prompt-library.js';
 import { debugLogSync as debugLog } from './debug.js';
 
 // ====== DYNAMIC CONFIG ======
@@ -180,7 +181,7 @@ async function rebuildContextMenus() {
           createMenuItem({
             id: `${menu.id}__${action.id}`,
             parentId: menu.id,
-            title: action.title,
+            title: actionMenuTitle(action, config),
             contexts: ['selection']
           });
         });
@@ -350,6 +351,11 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
       }
       debugLog('[Background] Found action:', action.title);
 
+      if (isBrokenPromptRef(action, config)) {
+        await openBrokenActionInOptions(menu.id, action.id);
+        return;
+      }
+
       // Execute single action with menu's settings
       debugLog('[Background] Calling executeAction for:', action.title);
       await executeAction(action, info.selectionText.trim(), menu, config);
@@ -379,9 +385,18 @@ chrome.contextMenus.onClicked.addListener(async (info) => {
   }
 });
 
+// ====== BROKEN PROMPT REFERENCES ======
+// An action linked to a library prompt that no longer exists sends nothing.
+// Instead, open the options page on that action so the user can fix it.
+async function openBrokenActionInOptions(menuId, actionId) {
+  console.warn('[Background] Action references a missing prompt:', menuId, actionId);
+  const hash = `#menu=${encodeURIComponent(menuId)}&action=${encodeURIComponent(actionId)}`;
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`options.html${hash}`) });
+}
+
 // ====== SINGLE ACTION EXECUTION (V3) ======
 async function executeAction(action, selectionText, menu, config) {
-  const prompt = `${action.prompt} ${selectionText}`;
+  const prompt = `${resolvePrompt(action, config)} ${selectionText}`;
   // Per-action URL override: action.customGptUrl takes precedence over menu.customGptUrl
   const effectiveUrl = (action.customGptUrl && action.customGptUrl.trim())
     ? action.customGptUrl.trim()
@@ -429,7 +444,7 @@ async function executeAction(action, selectionText, menu, config) {
 
 // ====== SINGLE ACTION EXECUTION (V2 fallback) ======
 async function executeActionV2(action, selectionText, config) {
-  const prompt = `${action.prompt} ${selectionText}`;
+  const prompt = `${resolvePrompt(action, config)} ${selectionText}`;
 
   try {
     const tabId = await openOrFocusGptTabV2(config, { clear: config.globalSettings?.clearContext });
@@ -463,9 +478,14 @@ async function executeActionV2(action, selectionText, config) {
 
 // ====== RUN ALL ACTIONS HANDLER (V3) ======
 async function runAllActions(selectionText, menu, config) {
-  // Get all enabled actions for this menu
+  // Get all enabled actions for this menu, skipping any whose library prompt is missing
   const enabledActions = menu.actions
     .filter(action => action.enabled)
+    .filter(action => {
+      if (!isBrokenPromptRef(action, config)) return true;
+      console.warn('[Background] Skipping action with missing prompt:', action.title);
+      return false;
+    })
     .sort((a, b) => a.order - b.order);
 
   debugLog(`[Background] Run All for "${menu.name}": Found ${enabledActions.length} enabled actions:`, enabledActions.map(a => a.title));
@@ -496,7 +516,7 @@ async function runAllActions(selectionText, menu, config) {
 
   // Step 2: Inject prompts into all tabs IN PARALLEL
   const promises = tabData.map(async ({ action, tabId, effectiveUrl }) => {
-    const prompt = `${action.prompt} ${selectionText}`;
+    const prompt = `${resolvePrompt(action, config)} ${selectionText}`;
 
     try {
       debugLog(`[Background] Injecting prompt for ${action.title} in tab ${tabId}`);
@@ -554,7 +574,7 @@ async function runAllActionsV2(selectionText, config) {
   const tabData = results.filter(r => r !== null);
 
   const promises = tabData.map(async ({ action, tabId }) => {
-    const prompt = `${action.prompt} ${selectionText}`;
+    const prompt = `${resolvePrompt(action, config)} ${selectionText}`;
 
     try {
       const reqId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -1060,6 +1080,11 @@ async function handleShortcutExecution(actionId, selectionText) {
         const action = menu.actions.find(a => a.id === actId);
         if (!action) {
           console.warn('[Background] Action not found for shortcut:', actId, 'in menu:', menu.name);
+          return;
+        }
+
+        if (isBrokenPromptRef(action, config)) {
+          await openBrokenActionInOptions(menu.id, action.id);
           return;
         }
 
