@@ -121,6 +121,10 @@ test.describe('Provider Routing Tests', () => {
     const requestedUrls = [];
 
     await context.route('https://gemini.google.com/**', async (route) => {
+      if (!route.request().isNavigationRequest()) {
+        await route.fulfill({ status: 204, body: '' });
+        return;
+      }
       requestedUrls.push(route.request().url());
       await route.fulfill({
         status: 200,
@@ -189,6 +193,10 @@ test.describe('Provider Routing Tests', () => {
     let openedPage = null;
 
     await context.route('https://gemini.google.com/**', async (route) => {
+      if (!route.request().isNavigationRequest()) {
+        await route.fulfill({ status: 204, body: '' });
+        return;
+      }
       requestedUrls.push(route.request().url());
       await route.fulfill({
         status: 200,
