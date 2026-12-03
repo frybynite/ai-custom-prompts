@@ -86,6 +86,24 @@ function getProviderForUrl(url) {
   return PROVIDERS['chatgpt.com']; // safe fallback
 }
 
+// Extracts an optional Gemini skill directive (#skill=<name>) from a target URL
+// and returns the clean tab URL to open alongside the normalized skill name.
+function parseTargetUrl(rawUrl) {
+  if (!rawUrl || !rawUrl.includes('gemini.google.com')) {
+    return { tabUrl: rawUrl, skillName: '' };
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    const match = parsed.hash.match(/^#skill=(.+)$/i);
+    if (!match) return { tabUrl: rawUrl, skillName: '' };
+    const skillName = decodeURIComponent(match[1]).trim().replace(/^[/ @]+/, '');
+    parsed.hash = '';
+    return { tabUrl: parsed.toString(), skillName };
+  } catch {
+    return { tabUrl: rawUrl, skillName: '' };
+  }
+}
+
 // ====== INSTALLATION & MIGRATION ======
 chrome.runtime.onInstalled.addListener(async () => {
   // Migrate config if needed (v1.6.0 → v2.0.0)
@@ -401,43 +419,47 @@ async function executeAction(action, selectionText, menu, config) {
   const effectiveUrl = (action.customGptUrl && action.customGptUrl.trim())
     ? action.customGptUrl.trim()
     : menu.customGptUrl;
+  const { tabUrl, skillName } = parseTargetUrl(effectiveUrl);
   debugLog('[Background] executeAction called for:', action.title);
   debugLog('[Background] Prompt:', prompt.substring(0, 100));
-  debugLog('[Background] Effective URL:', effectiveUrl);
+  debugLog('[Background] Effective URL:', effectiveUrl, skillName ? `(skill: ${skillName})` : '');
   debugLog('[Background] Auto-submit:', menu.autoSubmit);
 
   try {
     debugLog('[Background] Opening ChatGPT tab...');
-    const tabId = await openOrFocusGptTab(effectiveUrl, config.globalSettings.clearContext);
+    const tabId = await openOrFocusGptTab(tabUrl, config.globalSettings.clearContext);
     debugLog('[Background] Tab opened with ID:', tabId);
 
     const reqId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
     // Attempt #1
     debugLog('[Background] Attempting to inject prompt (attempt #1)...');
-    const ok1 = await tryInjectWithTiming(tabId, prompt, effectiveUrl, {
+    const ok1 = await tryInjectWithTiming(tabId, prompt, tabUrl, {
       label: `${action.id}-attempt#1`,
       autoSubmit: menu.autoSubmit,
-      reqId
+      reqId,
+      skillName
     });
     debugLog('[Background] Injection attempt #1 result:', ok1);
 
     // Retry if needed
     if (!ok1) {
-      setTimeout(() => tryInjectWithTiming(tabId, prompt, effectiveUrl, {
+      setTimeout(() => tryInjectWithTiming(tabId, prompt, tabUrl, {
         label: `${action.id}-attempt#2`,
         autoSubmit: menu.autoSubmit,
-        reqId
+        reqId,
+        skillName
       }), 1200);
     }
   } catch (e) {
     console.warn('[Background] Failed to execute action:', action.id, e);
-    const t = await chrome.tabs.create({ url: effectiveUrl, active: true });
+    const t = await chrome.tabs.create({ url: tabUrl, active: true });
     const reqId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    setTimeout(() => tryInjectWithTiming(t.id, prompt, effectiveUrl, {
+    setTimeout(() => tryInjectWithTiming(t.id, prompt, tabUrl, {
       label: `${action.id}-fallback`,
       autoSubmit: menu.autoSubmit,
-      reqId
+      reqId,
+      skillName
     }), 1200);
   }
 }
@@ -497,14 +519,15 @@ async function runAllActions(selectionText, menu, config) {
     const effectiveUrl = (action.customGptUrl && action.customGptUrl.trim())
       ? action.customGptUrl.trim()
       : menu.customGptUrl;
+    const { tabUrl, skillName } = parseTargetUrl(effectiveUrl);
     try {
       const tab = await chrome.tabs.create({
-        url: effectiveUrl,
+        url: tabUrl,
         active: false
       });
-      const tabId = await waitForTitleMatch(tab.id, getProviderForUrl(effectiveUrl).titleMatch, 20000);
+      const tabId = await waitForTitleMatch(tab.id, getProviderForUrl(tabUrl).titleMatch, 20000);
       debugLog(`[Background] Created tab ${tabId} for ${action.title}`);
-      return { action, tabId, effectiveUrl };
+      return { action, tabId, tabUrl, skillName };
     } catch (e) {
       console.warn(`[Background] Failed to create tab for ${action.title}:`, e);
       return null;
@@ -515,7 +538,7 @@ async function runAllActions(selectionText, menu, config) {
   const tabData = results.filter(r => r !== null);
 
   // Step 2: Inject prompts into all tabs IN PARALLEL
-  const promises = tabData.map(async ({ action, tabId, effectiveUrl }) => {
+  const promises = tabData.map(async ({ action, tabId, tabUrl, skillName }) => {
     const prompt = `${resolvePrompt(action, config)} ${selectionText}`;
 
     try {
@@ -524,18 +547,20 @@ async function runAllActions(selectionText, menu, config) {
       const reqId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
       // Attempt #1
-      const ok1 = await tryInjectWithTiming(tabId, prompt, effectiveUrl, {
+      const ok1 = await tryInjectWithTiming(tabId, prompt, tabUrl, {
         label: `runAll-${action.id}-attempt#1`,
         autoSubmit: menu.autoSubmit,
-        reqId
+        reqId,
+        skillName
       });
 
       // Retry if needed
       if (!ok1) {
-        setTimeout(() => tryInjectWithTiming(tabId, prompt, effectiveUrl, {
+        setTimeout(() => tryInjectWithTiming(tabId, prompt, tabUrl, {
           label: `runAll-${action.id}-attempt#2`,
           autoSubmit: menu.autoSubmit,
-          reqId
+          reqId,
+          skillName
         }), 1200);
       }
     } catch (e) {
@@ -605,7 +630,7 @@ async function runAllActionsV2(selectionText, config) {
 async function openOrFocusGptTab(customGptUrl, clearContext) {
   debugLog('[Background] openOrFocusGptTab called with URL:', customGptUrl);
   const created = await chrome.tabs.create({
-    url: `${customGptUrl}?fresh=${Date.now()}`,
+    url: customGptUrl,
     active: true
   });
   debugLog('[Background] Tab created with ID:', created.id);
@@ -623,7 +648,7 @@ async function openOrFocusGptTab(customGptUrl, clearContext) {
 
 async function openOrFocusGptTabV2(config, { clear = false } = {}) {
   const created = await chrome.tabs.create({
-    url: `${config.globalSettings?.customGptUrl}?fresh=${Date.now()}`,
+    url: config.globalSettings?.customGptUrl,
     active: true
   });
   return await waitForTitleMatch(created.id, config.globalSettings?.gptTitleMatch || 'ChatGPT', 20000);
@@ -819,15 +844,15 @@ function createModalOverlayFunction() {
 }
 
 // ====== INJECTION (returns true if inserted/submitted, else false) ======
-async function tryInjectWithTiming(tabId, prompt, tabUrl, { label = "", autoSubmit = false, reqId = "" } = {}) {
-  debugLog('[Background] tryInjectWithTiming called:', { tabId, label, autoSubmit, reqId, promptLength: prompt.length });
+async function tryInjectWithTiming(tabId, prompt, tabUrl, { label = "", autoSubmit = false, reqId = "", skillName = "" } = {}) {
+  debugLog('[Background] tryInjectWithTiming called:', { tabId, label, autoSubmit, reqId, skillName, promptLength: prompt.length });
   const provider = getProviderForUrl(tabUrl);
   try {
     debugLog('[Background] Executing script in tab', tabId);
     const results = await chrome.scripting.executeScript({
       target: { tabId },
-      func: (text, label, shouldSubmit, requestId, inputSels, sendSels) => {
-        console.log("[ChatGPT-CP]", label, "inject start (debounced)", { requestId, shouldSubmit });
+      func: (text, label, shouldSubmit, requestId, inputSels, sendSels, skill) => {
+        console.log("[ChatGPT-CP]", label, "inject start (debounced)", { requestId, shouldSubmit, skill });
 
         // ---- page-level debounce: if same reqId already handled in last 10s, skip ----
         const now = Date.now();
@@ -887,10 +912,55 @@ async function tryInjectWithTiming(tabId, prompt, tabUrl, { label = "", autoSubm
           if (sel) { const range = document.createRange(); range.selectNodeContents(el); range.collapse(false); sel.removeAllRanges(); sel.addRange(range); }
           let ok = false;
           try { if (typeof document.execCommand === "function") ok = document.execCommand("insertText", false, val); } catch {}
-          if (!ok) el.textContent = val;
+          if (!ok) el.textContent = (el.textContent || "") + val;
           el.dispatchEvent(new InputEvent("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
           return true;
+        }
+        function findSkillOption(name) {
+          const optionSelectors = [
+            "[role='option']",
+            "[role='menuitem']",
+            "mat-option",
+            ".mat-mdc-option",
+            "[role='listbox'] button"
+          ];
+          const needle = name.toLowerCase();
+          let firstVisible = null;
+          for (const sel of optionSelectors) {
+            const opts = queryDeepAll(document, sel).filter(isVisible);
+            for (const opt of opts) {
+              if (!firstVisible) firstVisible = opt;
+              const txt = (opt.textContent || "").toLowerCase();
+              if (txt.includes(needle)) return opt;
+            }
+          }
+          return firstVisible;
+        }
+        function waitForSkillOption(name, maxWaitMs = 800, intervalMs = 100) {
+          return new Promise((resolve) => {
+            const startTime = Date.now();
+            const poll = () => {
+              const opt = findSkillOption(name);
+              if (opt) { resolve(opt); return; }
+              if (Date.now() - startTime >= maxWaitMs) { resolve(null); return; }
+              setTimeout(poll, intervalMs);
+            };
+            poll();
+          });
+        }
+        async function insertWithSkill(el, skillNameVal, promptText) {
+          // Type /<skill> first so Gemini can open its skill autocomplete picker if applicable
+          if (!setValue(el, `/${skillNameVal}`)) return false;
+          const opt = await waitForSkillOption(skillNameVal, 800, 100);
+          if (opt) {
+            console.log("[ChatGPT-CP]", label, "selecting skill option:", opt.textContent?.trim());
+            opt.click();
+            await new Promise((r) => setTimeout(r, 150));
+            return setValue(el, ` ${promptText}`);
+          }
+          // No popup appeared; append prompt text after /<skill>
+          return setValue(el, ` ${promptText}`);
         }
         function insertIntoTA(el, val) {
           el.focus();
@@ -985,28 +1055,34 @@ async function tryInjectWithTiming(tabId, prompt, tabUrl, { label = "", autoSubm
         // Attempt insert (+ optional submit) with short retries
         let tries = 0;
         const MAX_TRIES_LOCAL = MAX_TRIES;
-        const tryOnce = () => {
-          const editor = pickEditor();
-          if (editor && setValue(editor, text)) {
-            console.log("[ChatGPT-CP]", label, "inserted");
-            if (shouldSubmit) {
-              setTimeout(async () => {
-                const result = await submit(editor);
-                console.log("[ChatGPT-CP]", label, "submission completed:", result);
-              }, 500);
-            }
-            return { inserted: true, submitted: false, skipped: false };
+        const finishInsert = async (editor) => {
+          const inserted = skill
+            ? await insertWithSkill(editor, skill, text)
+            : setValue(editor, text);
+          if (!inserted) return null;
+          console.log("[ChatGPT-CP]", label, "inserted");
+          if (shouldSubmit) {
+            setTimeout(async () => {
+              const result = await submit(editor);
+              console.log("[ChatGPT-CP]", label, "submission completed:", result);
+            }, 500);
           }
-          return null;
+          return { inserted: true, submitted: false, skipped: false };
         };
-        const immediate = tryOnce();
-        if (immediate) return immediate;
+
+        const immediateEditor = pickEditor();
+        if (immediateEditor) {
+          return finishInsert(immediateEditor);
+        }
 
         return new Promise((resolve) => {
-          const timer = setInterval(() => {
-            const r = tryOnce();
-            if (r) { clearInterval(timer); resolve(r); }
-            else if (++tries >= MAX_TRIES_LOCAL) {
+          const timer = setInterval(async () => {
+            const editor = pickEditor();
+            if (editor) {
+              clearInterval(timer);
+              const r = await finishInsert(editor);
+              resolve(r || { inserted: false, submitted: false, skipped: false });
+            } else if (++tries >= MAX_TRIES_LOCAL) {
               clearInterval(timer);
               console.warn("[ChatGPT-CP]", label, "editor not found — giving up");
               alert("Could not auto-insert text. Please paste manually.");
@@ -1015,7 +1091,7 @@ async function tryInjectWithTiming(tabId, prompt, tabUrl, { label = "", autoSubm
           }, INTERVAL);
         });
       },
-      args: [prompt, label, autoSubmit, reqId, provider.inputSelectors, provider.sendButtonSelectors],
+      args: [prompt, label, autoSubmit, reqId, provider.inputSelectors, provider.sendButtonSelectors, skillName],
       world: "MAIN" // ensure we're in the page's main world
     });
 

@@ -1,5 +1,5 @@
 import { debugLogSync as debugLog } from './debug.js';
-import { findPrompt, refreshCachedPrompts } from './prompt-library.js';
+import { findPrompt, stripLinkedActionPrompts } from './prompt-library.js';
 
 // ====== CONFIG VERSION ======
 const CURRENT_CONFIG_VERSION = 4;
@@ -354,7 +354,7 @@ function validateV3Config(config, { allowDanglingPromptRefs = false } = {}) {
         if (!action.title?.trim()) {
           errors.push(`${actionLabel}: Title is required`);
         }
-        if (!action.prompt?.trim()) {
+        if (!action.promptId && !action.prompt?.trim()) {
           errors.push(`${actionLabel}: Prompt is required`);
         }
         if (action.promptId && !allowDanglingPromptRefs && !findPrompt(config, action.promptId)) {
@@ -462,8 +462,8 @@ async function saveConfig(config) {
     throw new Error(NEWER_VERSION_MESSAGE);
   }
 
-  // Linked actions carry a cached copy of their library text for older versions
-  refreshCachedPrompts(config);
+  // Linked actions only store promptId; strip any previous/cached manual prompt text to save sync storage
+  stripLinkedActionPrompts(config);
 
   // Validate before saving
   const errors = validateConfig(config);

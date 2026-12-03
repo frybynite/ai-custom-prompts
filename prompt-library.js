@@ -49,11 +49,13 @@ function toRef(menu, action) {
   return { menuId: menu.id, menuName: menu.name, actionId: action.id, actionTitle: action.title };
 }
 
-export function refreshCachedPrompts(config) {
+// Remove redundant manual/cached prompt text on valid linked actions to save sync storage.
+export function stripLinkedActionPrompts(config) {
   for (const [, action] of orderedActions(config)) {
     if (!action.promptId) continue;
-    const prompt = findPrompt(config, action.promptId);
-    if (prompt) action.prompt = prompt.text;
+    if (findPrompt(config, action.promptId)) {
+      delete action.prompt;
+    }
   }
 }
 
@@ -89,6 +91,7 @@ export function detachMissingPromptRefs(config) {
   for (const [, action] of orderedActions(config)) {
     if (!isBrokenPromptRef(action, config)) continue;
     delete action.promptId;
+    if (action.prompt === undefined) action.prompt = '';
     count++;
   }
   return count;

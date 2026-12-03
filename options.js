@@ -5,7 +5,7 @@ import {
 import { isDebugEnabled, setDebugEnabled, debugLogSync as debugLog } from './debug.js';
 import {
   validatePromptName, findPrompt, generatePromptId, sortPromptsByName,
-  detachMissingPromptRefs, findBrokenPromptRefs, refreshCachedPrompts
+  detachMissingPromptRefs, findBrokenPromptRefs, stripLinkedActionPrompts
 } from './prompt-library.js';
 import { initPromptsTab } from './options-prompts.js';
 
@@ -533,7 +533,6 @@ function syncFormToConfig() {
     const action = {
       id: item.dataset.actionId,
       title: item.querySelector('.action-title').value.trim(),
-      prompt,
       shortcut: extractRawShortcut(item.querySelector('.action-shortcut').value),
       enabled: item.querySelector('.action-enabled').checked,
       order: index + 1,
@@ -541,7 +540,11 @@ function syncFormToConfig() {
         ? (item.querySelector('.action-custom-url')?.value || '').trim()
         : ''
     };
-    if (promptId) action.promptId = promptId;
+    if (promptId) {
+      action.promptId = promptId;
+    } else {
+      action.prompt = prompt;
+    }
     menu.actions.push(action);
   });
 }
@@ -991,7 +994,7 @@ function createActionElement(action, index) {
   const enabledCheckbox = actionItem.querySelector('.action-enabled');
 
   titleInput.value = action.title;
-  promptInput.value = action.promptId ? '' : action.prompt;
+  promptInput.value = action.promptId ? '' : (action.prompt ?? '');
   enabledCheckbox.checked = action.enabled;
   setupActionPromptSource(actionItem, action);
 
@@ -1022,12 +1025,12 @@ function isLibraryMode(actionItem) {
   return actionItem.querySelector('.action-prompt-source[value="library"]').checked;
 }
 
-// The prompt fields an action stores: a manual prompt, or a library link
-// plus a cached copy of the library text.
+// The prompt fields an action stores: either a library link (promptId only)
+// or a manual prompt text.
 function readActionPrompt(actionItem) {
   if (isLibraryMode(actionItem)) {
     const promptId = actionItem.querySelector('.action-prompt-select').value;
-    return { promptId, prompt: findPrompt(currentConfig, promptId)?.text ?? '' };
+    return { promptId, prompt: '' };
   }
   return { promptId: '', prompt: actionItem.querySelector('.action-prompt').value.trim() };
 }
@@ -1632,7 +1635,6 @@ async function collectMenuFormForSave(menu) {
     const savedAction = {
       id: id,
       title: title,
-      prompt: prompt,
       shortcut: shortcut,
       enabled: enabled,
       order: index + 1,
@@ -1640,7 +1642,11 @@ async function collectMenuFormForSave(menu) {
         ? (item.querySelector('.action-custom-url')?.value || '').trim()
         : ''
     };
-    if (promptId) savedAction.promptId = promptId;
+    if (promptId) {
+      savedAction.promptId = promptId;
+    } else {
+      savedAction.prompt = prompt;
+    }
     menu.actions.push(savedAction);
   });
 
@@ -1803,8 +1809,8 @@ async function handleImportFile(e) {
       }
     }
 
-    // Linked actions in the file may carry stale or empty cached text
-    refreshCachedPrompts(importedConfig);
+    // Strip redundant cached/manual prompt text from linked actions
+    stripLinkedActionPrompts(importedConfig);
 
     const errors = validateConfig(importedConfig);
     if (errors.length > 0) {

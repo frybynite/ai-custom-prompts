@@ -57,15 +57,16 @@ test.describe('Run All - per-action URL override', () => {
       globalSettings: { gptTitleMatch: 'ChatGPT', clearContext: true },
     });
 
-    // ── Capture new tab URLs as they are created ───────────────────────────
-    const openedUrls = [];
-    const pageHandler = async (newPage) => {
-      // Wait for navigation to start so we get the real URL, not about:blank
-      await newPage.waitForURL((url) => url.toString() !== 'about:blank', { timeout: 3000 })
-        .catch(() => {});
-      openedUrls.push(newPage.url());
-    };
-    context.on('page', pageHandler);
+    // ── Capture created tab URLs directly via chrome.tabs.onCreated ────────
+    // (works offline without needing real chatgpt.com / gemini.google.com DNS)
+    await page.evaluate(() => {
+      window.__openedTabUrls = [];
+      window.__onTabCreated = (tab) => {
+        const url = tab.pendingUrl || tab.url || '';
+        if (url) window.__openedTabUrls.push(url);
+      };
+      chrome.tabs.onCreated.addListener(window.__onTabCreated);
+    });
 
     // ── Trigger Run All via the same message path used by keyboard shortcuts ─
     await page.evaluate((mId) => {
@@ -77,11 +78,16 @@ test.describe('Run All - per-action URL override', () => {
     }, menuId);
 
     // ── Wait for both tabs to be created (chrome.tabs.create is fast) ──────
+    let openedUrls = [];
     const deadline = Date.now() + 8000;
     while (openedUrls.length < 2 && Date.now() < deadline) {
-      await page.waitForTimeout(200);
+      openedUrls = await page.evaluate(() => window.__openedTabUrls || []);
+      if (openedUrls.length >= 2) break;
+      await page.waitForTimeout(100);
     }
-    context.removeListener('page', pageHandler);
+    await page.evaluate(() => {
+      if (window.__onTabCreated) chrome.tabs.onCreated.removeListener(window.__onTabCreated);
+    });
 
     // Close the AI tabs so they don't pollute subsequent tests
     for (const p of context.pages()) {

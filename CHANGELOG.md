@@ -5,6 +5,17 @@ All notable changes to AI Custom Prompts extension will be documented in this fi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] - 2026-12-03
+
+### Added
+- **Gemini Skill support**: added a `Gemini Skill` option to Quick Fill (`https://gemini.google.com/app#skill=<<your-skill-name>>`) while keeping `Gemini Gems` for Workspace accounts. The extension opens `https://gemini.google.com/app` cleanly and invokes `/<skill-name>` in Gemini's composer before inserting the prompt.
+
+### Changed
+- Linked actions that use a prompt from the Prompt Library no longer store a duplicate copy of the prompt text in `chrome.storage.sync`, saving sync storage quota.
+
+### Fixed
+- Removed the legacy `?fresh=<timestamp>` query parameter appended when opening tabs in `background.js`, which broke Gemini Gem URLs.
+
 ## [5.0.0] - 2026-11-27
 
 ### Added

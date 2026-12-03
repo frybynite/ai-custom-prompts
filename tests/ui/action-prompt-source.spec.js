@@ -25,7 +25,7 @@ test.describe('Action prompt source', () => {
     await expect(action(optionsPage).locator('.library-empty-hint')).toHaveText('Create prompts in the Prompts tab');
   });
 
-  test('APS-02: choosing a library prompt saves the link and the cached text', async ({ optionsPage }) => {
+  test('APS-02: choosing a library prompt saves the link without storing manual text', async ({ optionsPage }) => {
     await seedConfig(optionsPage, manualSeed());
     await radio(optionsPage, 'library').check();
     await action(optionsPage).locator('.action-prompt-select').selectOption(FIT_MATCH.id);
@@ -34,7 +34,7 @@ test.describe('Action prompt source', () => {
     await expect(optionsPage.locator('#error-banner')).toBeHidden();
     const stored = (await readStoredConfig(optionsPage)).menus[0].actions[0];
     expect(stored.promptId).toBe(FIT_MATCH.id);
-    expect(stored.prompt).toBe('T');
+    expect('prompt' in stored).toBe(false);
   });
 
   test('APS-03: the preview shows unsaved library edits', async ({ optionsPage }) => {

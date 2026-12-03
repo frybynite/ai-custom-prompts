@@ -38,15 +38,22 @@ test.describe('Quick Fill Dropdown - Menu Level', () => {
     await expect(optionsPage.locator('#quickFillMenu')).toHaveValue('');
   });
 
-  test('QF-06: all 6 provider options are present in the dropdown', async ({ optionsPage }) => {
+  test('QF-06: all 7 provider options are present in the dropdown', async ({ optionsPage }) => {
     const providerOptions = await optionsPage.locator('#quickFillMenu option:not([value=""])').allTextContents();
-    expect(providerOptions).toHaveLength(6);
+    expect(providerOptions).toHaveLength(7);
     expect(providerOptions).toContain('ChatGPT');
     expect(providerOptions).toContain('ChatGPT Custom');
     expect(providerOptions).toContain('Gemini');
+    expect(providerOptions).toContain('Gemini Skill');
     expect(providerOptions).toContain('Gemini Gems');
     expect(providerOptions).toContain('Claude');
     expect(providerOptions).toContain('Claude Project');
+  });
+
+  test('QF-06b: selecting Gemini Skill fills skill URL template and resets dropdown', async ({ optionsPage }) => {
+    await optionsPage.locator('#quickFillMenu').selectOption({ label: 'Gemini Skill' });
+    await expect(optionsPage.locator('#customGptUrl')).toHaveValue('https://gemini.google.com/app#skill=<<your-skill-name>>');
+    await expect(optionsPage.locator('#quickFillMenu')).toHaveValue('');
   });
 
 });

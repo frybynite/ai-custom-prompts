@@ -115,4 +115,152 @@ test.describe('Provider Routing Tests', () => {
     const errorVisible = await optionsPage.locator('#error-banner').isVisible();
     expect(errorVisible).toBe(true);
   });
+
+  test('Gemini Gem action opens exact Gem URL without query params appended', async ({ extensionId, context }) => {
+    const gemUrl = 'https://gemini.google.com/gem/b87733ee8076';
+    const requestedUrls = [];
+
+    await context.route('https://gemini.google.com/**', async (route) => {
+      requestedUrls.push(route.request().url());
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<html><head><title>Google Gemini</title></head><body><rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea></body></html>',
+      });
+    });
+
+    const optionsPage = await context.newPage();
+    await optionsPage.goto(`chrome-extension://${extensionId}/options.html`);
+    await optionsPage.waitForLoadState('networkidle');
+
+    const menuId = 'menu_gem_url_test';
+    await optionsPage.evaluate((config) => {
+      return new Promise((resolve) => chrome.storage.sync.set({ config }, resolve));
+    }, {
+      version: 4,
+      prompts: [],
+      menus: [{
+        id: menuId,
+        name: 'Gemini Gem Test',
+        customGptUrl: gemUrl,
+        autoSubmit: false,
+        runAllEnabled: false,
+        runAllShortcut: '',
+        order: 1,
+        actions: [{
+          id: 'act1',
+          title: 'Gem Action',
+          prompt: 'Explain:',
+          shortcut: '',
+          enabled: true,
+          order: 1,
+          customGptUrl: '',
+        }],
+      }],
+      globalSettings: { gptTitleMatch: 'ChatGPT', clearContext: true },
+    });
+
+    await optionsPage.evaluate((mId) => {
+      chrome.runtime.sendMessage({
+        type: 'EXECUTE_SHORTCUT',
+        actionId: { menuId: mId, actionId: 'act1' },
+        selectionText: 'test selection',
+      });
+    }, menuId);
+
+    const deadline = Date.now() + 8000;
+    while (requestedUrls.length < 1 && Date.now() < deadline) {
+      await optionsPage.waitForTimeout(100);
+    }
+
+    await context.unroute('https://gemini.google.com/**');
+    for (const p of context.pages()) {
+      if (p !== optionsPage) await p.close().catch(() => {});
+    }
+
+    expect(requestedUrls.length).toBeGreaterThan(0);
+    expect(requestedUrls[0]).toBe(gemUrl);
+    expect(requestedUrls[0]).not.toContain('?fresh=');
+  });
+
+  test('Gemini Skill URL opens gemini.google.com/app without hash and invokes skill', async ({ extensionId, context }) => {
+    const skillUrl = 'https://gemini.google.com/app#skill=critical-match';
+    const requestedUrls = [];
+    let openedPage = null;
+
+    await context.route('https://gemini.google.com/**', async (route) => {
+      requestedUrls.push(route.request().url());
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<html><head><title>Google Gemini</title></head><body><rich-textarea><div class="ql-editor" contenteditable="true"></div></rich-textarea></body></html>',
+      });
+    });
+
+    const pageHandler = (p) => { openedPage = p; };
+    context.on('page', pageHandler);
+
+    const optionsPage = await context.newPage();
+    await optionsPage.goto(`chrome-extension://${extensionId}/options.html`);
+    await optionsPage.waitForLoadState('networkidle');
+
+    const menuId = 'menu_gemini_skill_test';
+    await optionsPage.evaluate((config) => {
+      return new Promise((resolve) => chrome.storage.sync.set({ config }, resolve));
+    }, {
+      version: 4,
+      prompts: [],
+      menus: [{
+        id: menuId,
+        name: 'Gemini Skill Test',
+        customGptUrl: skillUrl,
+        autoSubmit: false,
+        runAllEnabled: false,
+        runAllShortcut: '',
+        order: 1,
+        actions: [{
+          id: 'act1',
+          title: 'Skill Action',
+          prompt: 'Evaluate this:',
+          shortcut: '',
+          enabled: true,
+          order: 1,
+          customGptUrl: '',
+        }],
+      }],
+      globalSettings: { gptTitleMatch: 'ChatGPT', clearContext: true },
+    });
+
+    await optionsPage.evaluate((mId) => {
+      chrome.runtime.sendMessage({
+        type: 'EXECUTE_SHORTCUT',
+        actionId: { menuId: mId, actionId: 'act1' },
+        selectionText: 'sample text',
+      });
+    }, menuId);
+
+    const deadline = Date.now() + 8000;
+    while (requestedUrls.length < 1 && Date.now() < deadline) {
+      await optionsPage.waitForTimeout(100);
+    }
+
+    // Wait for skill + prompt insertion into the mock editor
+    let editorText = '';
+    const textDeadline = Date.now() + 5000;
+    while (Date.now() < textDeadline && openedPage) {
+      editorText = await openedPage.locator('.ql-editor').textContent().catch(() => '');
+      if (editorText && editorText.includes('sample text')) break;
+      await optionsPage.waitForTimeout(150);
+    }
+
+    context.removeListener('page', pageHandler);
+    await context.unroute('https://gemini.google.com/**');
+    for (const p of context.pages()) {
+      if (p !== optionsPage) await p.close().catch(() => {});
+    }
+
+    expect(requestedUrls[0]).toBe('https://gemini.google.com/app');
+    expect(editorText).toContain('/critical-match');
+    expect(editorText).toContain('Evaluate this: sample text');
+  });
 });

@@ -11,6 +11,18 @@ import { test, expect } from '../fixtures/extension.js';
  */
 
 test.describe('Shortcut Tests - Race Condition Fix', () => {
+  test.beforeEach(async ({ context }) => {
+    await context.route(/^https:\/\/(example\.(com|org|net)|chatgpt\.com)\//, async (route) => {
+      const url = route.request().url();
+      const title = url.includes('chatgpt.com') ? 'ChatGPT' : 'Example Domain';
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: `<html><head><title>${title}</title></head><body><h1>Example Domain</h1></body></html>`,
+      });
+    });
+  });
+
   test('TEST-RC01: should NOT have race condition - shortcuts work immediately on page load', async ({ context, optionsPage, extensionId }) => {
     // Step 1: Configure a shortcut in options page
     await optionsPage.waitForLoadState('networkidle');

@@ -41,12 +41,14 @@ test.describe('Prompt library import and export', () => {
     expect(stored.prompts).toEqual([]);
   });
 
-  test('PIE-02: importing stale cached text stores the library text', async ({ optionsPage }) => {
-    await importFile(optionsPage, v4Config({ prompts: [{ ...FIT_MATCH }], actions: [testAction({ promptId: FIT_MATCH.id, prompt: '' })] }));
+  test('PIE-02: importing a linked action strips redundant prompt text', async ({ optionsPage }) => {
+    await importFile(optionsPage, v4Config({ prompts: [{ ...FIT_MATCH }], actions: [testAction({ promptId: FIT_MATCH.id, prompt: 'stale copy' })] }));
     await confirmImport(optionsPage);
 
     await expect(optionsPage.locator('#error-banner')).toBeHidden();
-    expect((await readStoredConfig(optionsPage)).menus[0].actions[0].prompt).toBe('T');
+    const storedAction = (await readStoredConfig(optionsPage)).menus[0].actions[0];
+    expect(storedAction.promptId).toBe(FIT_MATCH.id);
+    expect('prompt' in storedAction).toBe(false);
   });
 
   test('PIE-03: importing a broken prompt reference is refused', async ({ optionsPage }) => {

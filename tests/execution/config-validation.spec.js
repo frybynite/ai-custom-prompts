@@ -171,7 +171,7 @@ test.describe('Config Validation Edge Cases', () => {
     ['VAL-P6', c => { c.prompts.push({ id: FIT_MATCH.id, name: 'Other', text: 'U' }); }, `Duplicate prompt ID "${FIT_MATCH.id}"`],
     ['VAL-P7', c => { c.prompts[0].id = 'bad id'; c.menus[0].actions[0].promptId = 'bad id'; }, 'Prompt 1: Invalid ID format'],
     ['VAL-P8', c => { c.menus[0].actions[0].promptId = 'prompt_9_zzzzz'; }, 'references missing prompt "prompt_9_zzzzz"'],
-    ['VAL-P10', c => { c.menus[0].actions[0].prompt = ''; }, 'Prompt is required'],
+    ['VAL-P10', c => { delete c.menus[0].actions[0].promptId; c.menus[0].actions[0].prompt = ''; }, 'Prompt is required'],
     ['VAL-P11', c => { delete c.prompts; }, 'prompts must be an array'],
   ];
 
@@ -235,10 +235,12 @@ test.describe('Config Validation Edge Cases', () => {
     expect(loaded.menus[0].actions[0].promptId).toBe('prompt_9_zzzzz');
   });
 
-  test('GRD-05: saveConfig refreshes cached prompt text', async ({ optionsPage }) => {
-    const config = v4Config({ prompts: [{ ...FIT_MATCH }], actions: [testAction({ promptId: FIT_MATCH.id, prompt: '' })] });
+  test('GRD-05: saveConfig strips redundant prompt text from linked actions', async ({ optionsPage }) => {
+    const config = v4Config({ prompts: [{ ...FIT_MATCH }], actions: [testAction({ promptId: FIT_MATCH.id, prompt: 'Previous manual text' })] });
     expect(await trySave(optionsPage, config)).toBeNull();
-    expect((await readStoredConfig(optionsPage)).menus[0].actions[0].prompt).toBe('T');
+    const storedAction = (await readStoredConfig(optionsPage)).menus[0].actions[0];
+    expect(storedAction.promptId).toBe(FIT_MATCH.id);
+    expect('prompt' in storedAction).toBe(false);
   });
 
   test('GRD-06: saveConfig reports quota errors in plain words', async ({ optionsPage }) => {

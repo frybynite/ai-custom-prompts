@@ -49,10 +49,10 @@ test.describe('Prompt library helpers', () => {
     expect(r).toEqual(['A', 'D (prompt missing)']);
   });
 
-  test('PL-03: refreshCachedPrompts rewrites linked actions only', async ({ optionsPage }) => {
-    const cfg = await run(optionsPage, (cfg) => { m.refreshCachedPrompts(cfg); return cfg; });
-    expect(action(cfg, 'a1').prompt).toBe('Library text');
-    expect(action(cfg, 'a3').prompt).toBe('Library text');
+  test('PL-03: stripLinkedActionPrompts removes prompt on valid linked actions only', async ({ optionsPage }) => {
+    const cfg = await run(optionsPage, (cfg) => { m.stripLinkedActionPrompts(cfg); return cfg; });
+    expect('prompt' in action(cfg, 'a1')).toBe(false);
+    expect('prompt' in action(cfg, 'a3')).toBe(false);
     expect(action(cfg, 'a2').prompt).toBe('Manual');
     expect(action(cfg, 'a4').prompt).toBe('cached');
   });
